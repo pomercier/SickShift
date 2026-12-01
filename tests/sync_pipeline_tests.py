@@ -152,6 +152,33 @@ class SyncPipelineFaultInjectionTests(unittest.TestCase):
             self.assertIn("VERSION = 251", (fork / "sickshift/app.py").read_text(encoding="utf-8"))
             self.assertIn("import sickshift, os", (fork / "sickshift/app.py").read_text(encoding="utf-8"))
 
+    def test_pip_wheel_filter_preserves_public_index_and_rejects_other_changes(self):
+        base = "    'list', '--outdated', '--format', 'json', '--extra-index-url',\n    'https://example.invalid/private/simple'], suppress_stderr=True)\n"
+        ours = base.replace('https://example.invalid/private/simple', 'https://pypi.org/simple')
+        theirs = base.replace("'--format'", "'--only-binary=:all:', '--format'")
+        for extra in ('', '# unrelated upstream change\n'):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _init_repo(root)
+                (root / 'sickshift').mkdir()
+                target = root / 'sickshift/piper.py'
+                target.write_text(base)
+                _git(root, 'add', '.')
+                _git(root, 'commit', '-qm', 'base')
+                original = '<<<<<<< HEAD\n' + ours + '||||||| base\n' + base + '=======\n' + theirs + extra + '>>>>>>> upstream\n'
+                target.write_text(original)
+                # Feed a real unresolved index entry to exercise the public resolver.
+                sha = _git(root, 'rev-parse', 'HEAD:sickshift/piper.py').stdout.strip()
+                entries = '0 ' + '0' * 40 + '\tsickshift/piper.py\n' + ''.join(f'100644 {sha} {stage}\tsickshift/piper.py\n' for stage in (1, 2, 3))
+                subprocess.run(['git', '-C', str(root), 'update-index', '--index-info'], input=entries, text=True, check=True)
+                _, remaining = resolve_deterministic_conflicts(root)
+                if extra:
+                    self.assertEqual(['sickshift/piper.py'], remaining)
+                    self.assertEqual(original, target.read_text())
+                else:
+                    self.assertEqual([], remaining)
+                    self.assertEqual(theirs.replace('https://example.invalid/private/simple', 'https://pypi.org/simple'), target.read_text())
+
     def test_semantic_conflict_and_arbitration_options_A_B_C(self):
         for choice, expected_text in [
             ("A", "SICKSHIFT_CUSTOM = True"),

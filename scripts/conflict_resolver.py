@@ -180,6 +180,20 @@ def resolve_deterministic_conflicts(repo_root: Path) -> tuple[list[str], list[st
             ours, base, theirs = match.group(1), match.group(2), match.group(3)
             shifted_base = shift_preserve_urls(base)
             shifted_theirs = shift_preserve_urls(theirs)
+            # Combine the known pip wheel-filter update with our public-index policy.
+            # Require both transformations to reproduce base exactly; never discard
+            # any other upstream or local change in a dependency command.
+            if rel == "sickshift/piper.py":
+                public_base = URL_RE.sub("https://pypi.org/simple", re.sub(r"'\n[ \t]*'", "", shifted_base))
+                wheel_update = shifted_theirs.replace("'--only-binary=:all:', ", "", 1)
+                if (
+                    "--outdated" in shifted_base
+                    and "'--only-binary=:all:'" not in shifted_base
+                    and shifted_theirs.count("'--only-binary=:all:'") == 1
+                    and _norm_lines(wheel_update) == _norm_lines(shifted_base)
+                    and _norm_lines(ours) == _norm_lines(public_base)
+                ):
+                    return ours.replace("'--outdated',", "'--outdated', '--only-binary=:all:',", 1)
             # Rule 1: Pure mechanical package rename (ours == shift(base))
             if _norm_lines(ours) == _norm_lines(shifted_base):
                 return shifted_theirs
