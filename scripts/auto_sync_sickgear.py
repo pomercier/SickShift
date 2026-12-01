@@ -467,9 +467,12 @@ def publish() -> None:
             "gh", "workflow", "run", "publish-release.yml", "-R", REPO,
             "--ref", "main",
             "-f", f"bump={info['release_impact']}",
-            check=False,
+            check=True,
             env=gh_env,
         )
+        output(published_sha=info["target"], release_impact=info["release_impact"], state=sm.state.value)
+        print("Source synchronized; release and Docker verification are pending in publish-release.yml.")
+        return
 
     sm.transition(SyncState.FULLY_VERIFIED, f"Published and verified {info['target'][:12]}")
     print(f"SUCCESS: main published and verified at {info['target']}; zero branches created.")
@@ -580,7 +583,7 @@ def main() -> int:
             handle_arbitration_comment()
         elif mode == "next-version":
             bump = sys.argv[2] if len(sys.argv) >= 3 else "patch"
-            tags = git("tag", "--list").stdout.splitlines()
+            tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
             print(compute_next_semver(tags, bump=bump))
         else:
             print(

@@ -2,6 +2,10 @@ name: Publish SickShift release
 
 # Triggered manually or programmatically by auto_sync_sickgear.py on validated main commits.
 on:
+  workflow_run:
+    workflows: ["SickShift release checks"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -28,7 +32,7 @@ concurrency:
 jobs:
   prepare-release:
     name: Verify checks and determine immutable version
-    if: github.repository == 'pomercier/SickShift' && github.ref == 'refs/heads/main'
+    if: github.repository == 'pomercier/SickShift' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -40,6 +44,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Require passing release and cross-platform checks
         id: ver
         shell: bash
