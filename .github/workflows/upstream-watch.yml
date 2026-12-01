@@ -1,6 +1,12 @@
 name: SickShift Upstream Sync
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/conflict_resolver.py
+      - scripts/auto_sync_sickgear.py
+      - .github/workflows/upstream-watch.yml
   schedule:
     - cron: '*/15 * * * *'  # Lightweight upstream check every 15 minutes
   workflow_dispatch:
