@@ -10,7 +10,7 @@ errors = []
 public_base = '60b9dec46e9ffae97a87cad0905a654acc726167'
 # sickshift-sync: PUBLIC-UPSTREAM-SHA256-BEGIN
 # Verified byte-for-byte against SickGear/main.
-PUBLIC_UPSTREAM_COMMIT = 'b7492cb4637e2535c60053b6c10a2bd125f7dd2e'
+PUBLIC_UPSTREAM_COMMIT = '716be82f26f6b1e106bc7a70df08c0005b464f58'
 PUBLIC_UPSTREAM_SHA256 = {
     'lib/certifi/cacert.pem': 'bb92c6ac31c92f4f553bffd6bf093db02c858c23e111b0b4df9bafa3fdbe00d1',
     'sickshift/dateutil-zoneinfo.tar.gz': '729a51d18bac966961465d7591c9aaba3c471ee8d66da60a84144a83ebbd0e53',
