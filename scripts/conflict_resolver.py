@@ -11,6 +11,7 @@ Guarantees:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -117,6 +118,31 @@ def _git(repo_root: Path, *args: str, check: bool = True) -> subprocess.Complete
     )
 
 
+def _combine_db_migration_hunk(ours: str, base: str, theirs: str) -> str | None:
+    """Combine the reviewed 3.37.8 encoding fix with the legacy DB migration.
+
+    Only accept the exact reviewed additive prefixes from arbitration #18.
+    Do not normalize the local migration: sickbeard.db is intentional.
+    Any unexpected change remains subject to arbitration.
+    """
+    if base != "def db_filename(filename='sickbeard.db', suffix=None):\n":
+        return None
+    shifted_base = shift_preserve_urls(base)
+    if not ours.endswith(shifted_base) or not theirs.endswith(base):
+        return None
+    local = ours[:-len(shifted_base)]
+    incoming = theirs[:-len(base)]
+    if hashlib.sha256(local.encode("utf-8")).hexdigest() != (
+        "029f28d7389f3018598770c72841034a174aa45859d15644c80c389a16a24597"
+    ):
+        return None
+    if hashlib.sha256(incoming.encode("utf-8")).hexdigest() != (
+        "563d1031c976e24d8dd4a72477eb7ba08008a3d9f7eed6fb30af5129044ce3da"
+    ):
+        return None
+    return local + incoming + shifted_base
+
+
 def resolve_deterministic_conflicts(repo_root: Path) -> tuple[list[str], list[str]]:
     """Resolve provably lossless deterministic conflicts; return (auto_resolved, remaining)."""
     auto_resolved: list[str] = []
@@ -194,6 +220,10 @@ def resolve_deterministic_conflicts(repo_root: Path) -> tuple[list[str], list[st
                     and _norm_lines(ours) == _norm_lines(public_base)
                 ):
                     return ours.replace("'--outdated',", "'--outdated', '--only-binary=:all:',", 1)
+            if rel == "sickshift/db.py":
+                combined_db = _combine_db_migration_hunk(ours, base, theirs)
+                if combined_db is not None:
+                    return combined_db
             # Rule 1: Pure mechanical package rename (ours == shift(base))
             if _norm_lines(ours) == _norm_lines(shifted_base):
                 return shifted_theirs

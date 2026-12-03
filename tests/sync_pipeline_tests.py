@@ -20,6 +20,7 @@ from scripts.arbitration import (
 )
 from scripts.auto_sync_sickgear import compute_next_semver
 from scripts.conflict_resolver import (
+    _combine_db_migration_hunk,
     apply_arbitration_option,
     normalize_code_identifiers,
     normalize_merged_files,
@@ -151,6 +152,92 @@ class SyncPipelineFaultInjectionTests(unittest.TestCase):
             self.assertEqual(0, int(_git(fork, "rev-list", "--count", "HEAD..origin/main").stdout.strip()))
             self.assertIn("VERSION = 251", (fork / "sickshift/app.py").read_text(encoding="utf-8"))
             self.assertIn("import sickshift, os", (fork / "sickshift/app.py").read_text(encoding="utf-8"))
+
+    def test_db_migration_and_encoding_conflict_is_combined_only_for_reviewed_hunk(self):
+        ours = (
+            "_migrated_db_dirs = set()\n"
+            "\n"
+            "\n"
+            "def ensure_sickshift_db_migrated(data_dir):\n"
+            "    # type: (AnyStr) -> bool\n"
+            "    \"\"\"Non-destructively copy legacy sickbeard.db to sickshift.db on first launch.\n"
+            "\n"
+            "    Never deletes or modifies sickbeard.db. Returns True if a copy was created.\n"
+            "    \"\"\"\n"
+            "    if not data_dir or data_dir in _migrated_db_dirs or not os.path.isdir(data_dir):\n"
+            "        return False\n"
+            "    _migrated_db_dirs.add(data_dir)\n"
+            "    target = os.path.join(data_dir, 'sickshift.db')\n"
+            "    legacy = os.path.join(data_dir, 'sickbeard.db')\n"
+            "    if os.path.exists(target) or not os.path.isfile(legacy):\n"
+            "        return False\n"
+            "    try:\n"
+            "        if os.path.getsize(legacy) == 0:\n"
+            "            return False\n"
+            "        tmp_target = f'{target}.migrating'\n"
+            "        shutil.copy2(legacy, tmp_target)\n"
+            "        os.replace(tmp_target, target)\n"
+            "        logger.log('Migrated legacy sickbeard.db to sickshift.db (original sickbeard.db preserved)')\n"
+            "        return True\n"
+            "    except (BaseException, Exception) as e:\n"
+            "        logger.warning(f'Could not copy legacy sickbeard.db to sickshift.db: {ex(e)}')\n"
+            "        return False\n"
+            "\n"
+            "\n"
+            "def db_filename(filename='sickshift.db', suffix=None):\n"
+        )
+        base = (
+            "def db_filename(filename='sickbeard.db', suffix=None):\n"
+        )
+        theirs = (
+            "def db_text(value):\n"
+            "    \"\"\"\n"
+            "    A name read from disk that is not UTF-8, as a Latin-1 file name on Linux, carries its bytes as surrogates, e.g. \\\\udcfc\n"
+            "    for ü, and sqlite takes no such text. The name becomes text again, read as UTF-8, else as Windows-1252. Anything\n"
+            "    else is returned as is.\n"
+            "    \"\"\"\n"
+            "    if not isinstance(value, str):\n"
+            "        return value\n"
+            "    try:\n"
+            "        value.encode('utf-8')\n"
+            "        return value\n"
+            "    except UnicodeEncodeError:\n"
+            "        pass\n"
+            "    try:\n"
+            "        raw = value.encode('utf-8', 'surrogateescape')\n"
+            "    except UnicodeEncodeError:\n"
+            "        # a surrogate that is not an escaped byte\n"
+            "        return value.encode('utf-8', 'replace').decode('utf-8')\n"
+            "    try:\n"
+            "        return raw.decode('utf-8')\n"
+            "    except UnicodeDecodeError:\n"
+            "        return raw.decode('cp1252', 'replace')\n"
+            "\n"
+            "\n"
+            "def db_args(args):\n"
+            "    \"\"\"\n"
+            "    :return: the arguments of a query with each text made safe for sqlite by db_text\n"
+            "    \"\"\"\n"
+            "    if isinstance(args, (list, tuple)):\n"
+            "        return type(args)(db_text(cur_arg) for cur_arg in args)\n"
+            "    if isinstance(args, dict):\n"
+            "        return {cur_key: db_text(cur_value) for cur_key, cur_value in args.items()}\n"
+            "    return args\n"
+            "\n"
+            "\n"
+            "def db_filename(filename='sickbeard.db', suffix=None):\n"
+        )
+        merged = _combine_db_migration_hunk(ours, base, theirs)
+        self.assertIsNotNone(merged)
+        self.assertEqual(ours[:-len(shift_preserve_urls(base))] + theirs[:-len(base)] +
+                         shift_preserve_urls(base), merged)
+        self.assertIn("legacy = os.path.join(data_dir, 'sickbeard.db')", merged)
+        self.assertIn("def db_text(value):", merged)
+        self.assertIn("def db_args(args):", merged)
+        compile(merged + "    pass\n", "<reviewed-db-hunk>", "exec")
+        self.assertIsNone(_combine_db_migration_hunk(ours.replace("copy2", "copy"), base, theirs))
+        self.assertIsNone(_combine_db_migration_hunk(ours, base, theirs.replace("cp1252", "ascii")))
+        self.assertIsNone(_combine_db_migration_hunk(ours, base.replace("suffix=None", "suffix=''"), theirs))
 
     def test_pip_wheel_filter_preserves_public_index_and_rejects_other_changes(self):
         base = "    'list', '--outdated', '--format', 'json', '--extra-index-url',\n    'https://example.invalid/private/simple'], suppress_stderr=True)\n"
