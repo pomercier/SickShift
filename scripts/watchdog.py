@@ -11,6 +11,7 @@ Detects:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,8 @@ UPSTREAM_URL = "https://github.com/SickGear/SickGear.git"
 DOCKER_REPO = "pomercier/sickshift"
 WATCHDOG_LABEL = "watchdog-alert"
 WATCHDOG_TITLE = "[WATCHDOG ALERT] SickShift automation requires attention"
+RECOVERY_GRACE = timedelta(hours=2)
+ACTIVE_RUN_LIMIT = timedelta(hours=1)
 REQUIRED_WORKFLOWS = (
     "upstream-watch.yml",
     "arbitration-handler.yml",
@@ -57,10 +60,13 @@ class WatchdogReport:
     docker_latest_matches_release: Optional[bool] = None
     recoveries_attempted: list[str] = field(default_factory=list)
     alerts: list[str] = field(default_factory=list)
+    recovery_pending: bool = False
+    sync_run_active: bool = False
+    drift_persistent: bool = False
 
     @property
     def healthy(self) -> bool:
-        return not self.alerts
+        return not self.alerts and not self.recovery_pending
 
 
 def _run(cmd: list[str], env: Optional[dict[str, str]] = None, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -107,6 +113,16 @@ def compute_ahead_behind(repo_root: Path, upstream_url: str = UPSTREAM_URL) -> t
     return int(counts[0]), int(counts[1]), local_sha, upstream_sha
 
 
+def _utc_timestamp(value: str | None) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else None
+    except (AttributeError, ValueError):
+        return None
+
+
 def evaluate_watchdog_state(
     *,
     ahead: int,
@@ -119,6 +135,8 @@ def evaluate_watchdog_state(
     latest_release_tag: str,
     release_docker_digest: Optional[str],
     latest_docker_digest: Optional[str],
+    upstream_committed_at: Optional[str] = None,
+    now: Optional[datetime] = None,
 ) -> WatchdogReport:
     """Pure evaluation logic (fully unit-testable with fault injection)."""
     report = WatchdogReport(
@@ -157,19 +175,36 @@ def evaluate_watchdog_state(
             break
     report.consecutive_sync_failures = consecutive_failures
 
-    # Detect false success or unaddressed behind drift
+    # A previous successful run may have synchronized an older upstream SHA.
+    # Never infer a false success from the current behind count alone.
+    now = now or datetime.now(timezone.utc)
+    upstream_time = _utc_timestamp(upstream_committed_at)
+    active_runs = [r for r in sync_runs if r.get("status") not in ("completed", None)]
+    report.sync_run_active = bool(active_runs)
+    latest_completed = next((r for r in sync_runs if r.get("status") == "completed"), None)
     if behind > 0 and not arb_issues:
-        latest_completed = next((r for r in sync_runs if r.get("status") == "completed"), None)
-        if latest_completed and latest_completed.get("conclusion") == "success":
-            report.alerts.append(
-                f"False success detected: main is {behind} commit(s) behind SickGear ({upstream_sha[:12]}) "
-                "despite the last sync workflow reporting success."
-            )
+        if active_runs:
+            # Do not enqueue another sync while a run is queued or executing.
+            active_times = [_utc_timestamp(r.get("createdAt")) for r in active_runs]
+            if any(t is not None and now - t > ACTIVE_RUN_LIMIT for t in active_times):
+                report.drift_persistent = True
+                report.alerts.append("Upstream synchronization is still active after the recovery timeout.")
+            else:
+                report.recovery_pending = True
         else:
-            report.alerts.append(
-                f"Unresolved upstream drift: main is {behind} commit(s) behind SickGear ({upstream_sha[:12]}) "
-                "with no open arbitration issue."
-            )
+            completed_at = _utc_timestamp((latest_completed or {}).get("createdAt"))
+            report.drift_persistent = bool(
+                upstream_time and completed_at
+                and completed_at >= upstream_time
+                and now - upstream_time > RECOVERY_GRACE
+            ) or consecutive_failures >= 3
+            if report.drift_persistent:
+                report.alerts.append(
+                    f"Persistent upstream drift: main is {behind} commit(s) behind "
+                    f"SickGear ({upstream_sha[:12]}) after the recovery grace period or repeated failures."
+                )
+            # Otherwise dispatch is required. Until it succeeds, this is not healthy.
+            report.recovery_pending = True
 
     if consecutive_failures >= 3 and not arb_issues:
         report.alerts.append(
@@ -198,6 +233,7 @@ def run_watchdog(repo_root: Path, gh_token: str, dispatch_token: str = "", repo:
     """Execute live watchdog checks, attempt safe recovery, and alert on unresolved issues."""
     sm = SyncStateMachine()
     ahead, behind, local_sha, upstream_sha = compute_ahead_behind(repo_root)
+    upstream_committed_at = _run(["git", "-C", str(repo_root), "show", "-s", "--format=%cI", upstream_sha], check=True).stdout.strip()
     env = os.environ.copy()
     env["GH_TOKEN"] = gh_token
 
@@ -240,6 +276,7 @@ def run_watchdog(repo_root: Path, gh_token: str, dispatch_token: str = "", repo:
         latest_release_tag=latest_release,
         release_docker_digest=rel_digest,
         latest_docker_digest=latest_digest,
+        upstream_committed_at=upstream_committed_at,
     )
 
     # Safe automatic recovery attempts using dispatch_token (or gh_token)
@@ -251,12 +288,15 @@ def run_watchdog(repo_root: Path, gh_token: str, dispatch_token: str = "", repo:
         if re_enable.returncode == 0:
             report.recoveries_attempted.append(f"Re-enabled workflow {disabled}")
 
-    if behind > 0 and not report.open_arbitration_issues and act_env["GH_TOKEN"]:
+    if behind > 0 and not report.open_arbitration_issues and not report.sync_run_active:
         sm.transition(SyncState.WATCHDOG_ALERT, "Unresolved upstream drift detected")
         sm.transition(SyncState.RECOVERY_IN_PROGRESS, "Dispatching upstream-watch.yml recovery")
         disp = _run(["gh", "workflow", "run", "upstream-watch.yml", "-R", repo, "--ref", "main"], env=act_env)
         if disp.returncode == 0:
             report.recoveries_attempted.append("Dispatched upstream-watch.yml recovery run")
+        else:
+            report.recovery_pending = False
+            report.alerts.append("Unable to dispatch upstream synchronization recovery.")
 
     if latest_release and (not rel_digest or (latest_digest and rel_digest != latest_digest)) and act_env["GH_TOKEN"]:
         disp_docker = _run(
@@ -287,7 +327,7 @@ def run_watchdog(repo_root: Path, gh_token: str, dispatch_token: str = "", repo:
                 ],
                 env=env,
             )
-    else:
+    elif report.alerts:
         _run(
             [
                 "gh", "label", "create", WATCHDOG_LABEL, "-R", repo,
@@ -337,9 +377,11 @@ def main() -> int:
         return 2
     report = run_watchdog(Path.cwd(), gh_token=gh_token, dispatch_token=dispatch_token)
     print(json.dumps(report.__dict__, indent=2))
-    if not report.healthy:
+    if report.alerts:
         print("::error title=Watchdog Alert::One or more SickShift sync/Docker invariants failed.")
         return 1
+    if report.recovery_pending:
+        print("::notice title=Recovery pending::Upstream synchronization is pending; no failure confirmed.")
     return 0
 
 

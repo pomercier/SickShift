@@ -4,6 +4,7 @@ All Git tests execute inside isolated disposable tempfile directories and never 
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import tempfile
@@ -401,7 +402,7 @@ class SyncPipelineFaultInjectionTests(unittest.TestCase):
         )
         self.assertTrue(healthy.healthy)
 
-        # Fault 1: False success (behind > 0 despite sync reporting success)
+        # Fresh upstream drift is not proof that the previous sync falsely succeeded.
         false_success = evaluate_watchdog_state(
             ahead=38,
             behind=5,
@@ -415,7 +416,9 @@ class SyncPipelineFaultInjectionTests(unittest.TestCase):
             latest_docker_digest="sha256:aaa",
         )
         self.assertFalse(false_success.healthy)
-        self.assertTrue(any("False success" in a for a in false_success.alerts))
+        self.assertTrue(false_success.recovery_pending)
+        self.assertFalse(false_success.alerts)
+        self.assertFalse(false_success.sync_run_active)
 
         # Fault 2: Primary workflow disabled + partial Docker publication (:latest mismatch)
         broken_wfs = [
@@ -453,6 +456,37 @@ class SyncPipelineFaultInjectionTests(unittest.TestCase):
             latest_docker_digest="sha256:aaa",
         )
         self.assertTrue(pending_arb.healthy)
+
+    def test_watchdog_recovery_pending_and_persistent_drift(self):
+        now = datetime(2026, 12, 3, 15, 50, tzinfo=timezone.utc)
+        common = dict(
+            ahead=51, behind=4, local_sha="1" * 40, upstream_sha="2" * 40,
+            workflows=[{"path": f".github/workflows/{n}", "state": "active"} for n in REQUIRED_WORKFLOWS],
+            open_issues=[], latest_release_tag="v1.3.7",
+            release_docker_digest="sha256:aaa", latest_docker_digest="sha256:aaa",
+            upstream_committed_at="2026-12-03T14:24:31Z", now=now,
+        )
+        old_success = {"status": "completed", "conclusion": "success", "createdAt": "2026-12-03T13:30:00Z"}
+        fresh = evaluate_watchdog_state(**common, sync_runs=[old_success])
+        self.assertTrue(fresh.recovery_pending)
+        self.assertFalse(fresh.alerts)
+        active = evaluate_watchdog_state(**common, sync_runs=[
+            {"status": "in_progress", "createdAt": "2026-12-03T15:49:00Z"}, old_success])
+        self.assertTrue(active.sync_run_active)
+        self.assertTrue(active.recovery_pending)
+        self.assertFalse(active.alerts)
+        stalled = evaluate_watchdog_state(**common, sync_runs=[
+            {"status": "queued", "createdAt": "2026-12-03T14:30:00Z"}, old_success])
+        self.assertTrue(stalled.sync_run_active)
+        self.assertTrue(stalled.alerts)
+        late = evaluate_watchdog_state(**{**common, "now": datetime(2026, 12, 3, 17, 0, tzinfo=timezone.utc)},
+            sync_runs=[{"status": "completed", "conclusion": "success", "createdAt": "2026-12-03T15:30:00Z"}])
+        self.assertTrue(late.drift_persistent)
+        self.assertTrue(any("Persistent upstream drift" in a for a in late.alerts))
+        independent_fault = evaluate_watchdog_state(**{**common, "latest_docker_digest": "sha256:bbb"},
+            sync_runs=[old_success])
+        self.assertTrue(independent_fault.recovery_pending)
+        self.assertTrue(any("Docker inconsistency" in a for a in independent_fault.alerts))
 
     # --- Versioning, release impact & namespace normalizer guards ---
     def test_semver_collision_avoidance_and_release_impact_and_url_preservation(self):
