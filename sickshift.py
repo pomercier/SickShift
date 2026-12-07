@@ -422,6 +422,16 @@ class SickShift(object):
         # send pid of sg instance to ui
         sickshift.classes.loading_msg.set_msg_progress('Process-id', sickshift.PID)
 
+        # restore the files of the restore folder before the db checks and upgrades, so a restored db is upgraded at
+        # this start, not at the next one after a run with its old structure
+        restore_dir = os.path.join(sickshift.DATA_DIR, 'restore')
+        if os.path.exists(restore_dir):
+            sickshift.classes.loading_msg.message = 'Restoring files'
+            if self.restore(restore_dir, sickshift.DATA_DIR):
+                logger.log('Restore successful...')
+            else:
+                logger.log_error_and_exit('Restore FAILED!')
+
         # check all db versions
         for d, min_v, max_v, base_v, mo in [
             ('failed.db', sickshift.failed_db.MIN_DB_VERSION, sickshift.failed_db.MAX_DB_VERSION,
@@ -498,15 +508,6 @@ class SickShift(object):
 
         # Initialize the threads and other stuff
         sickshift.initialize(console_logging=self.console_logging)
-
-        # Check if we need to perform a restore first
-        restore_dir = os.path.join(sickshift.DATA_DIR, 'restore')
-        if os.path.exists(restore_dir):
-            sickshift.classes.loading_msg.message = 'Restoring files'
-            if self.restore(restore_dir, sickshift.DATA_DIR):
-                logger.log('Restore successful...')
-            else:
-                logger.log_error_and_exit('Restore FAILED!')
 
         # refresh network timezones
         sickshift.classes.loading_msg.message = 'Checking network timezones'
@@ -790,7 +791,10 @@ class SickShift(object):
                 src_file = os.path.join(src_dir, filename)
                 dst_file = os.path.join(dst_dir, filename)
                 bak_file = os.path.join(dst_dir, f'{filename}.bak')
-                shutil.move(dst_file, bak_file)
+                # the file in use is kept as .bak, in place of a .bak of an earlier restore; a file not there yet,
+                # e.g. a db that a newer version made, is just added
+                if os.path.isfile(dst_file):
+                    os.replace(dst_file, bak_file)
                 shutil.move(src_file, dst_file)
 
             os.rmdir(src_dir)
