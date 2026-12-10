@@ -1,6 +1,7 @@
 name: Publish SickShift release
 
-# Triggered manually or programmatically by auto_sync_sickgear.py on validated main commits.
+# Either required CI completion may trigger this workflow. Duplicate, stale, and
+# not-yet-ready automatic runs are successful no-ops; only a ready main commit publishes.
 on:
   workflow_run:
     workflows: ["SickShift release checks", "Cross-platform Python bootstrap"]
@@ -39,7 +40,7 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       semver: ${{ steps.ver.outputs.semver }}
       release_sha: ${{ steps.ver.outputs.release_sha }}
-      already_published: ${{ steps.ver.outputs.already_published }}
+      ready: ${{ steps.ver.outputs.ready }}
     steps:
       - name: Checkout exact source revision
         uses: actions/checkout@v7.0.1
@@ -53,36 +54,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUMP: ${{ inputs.bump }}
+          AUTOMATIC: ${{ github.event_name == 'workflow_run' }}
         run: |
           set -euo pipefail
-          if [[ -n "$INPUT_VERSION" ]]; then
-            VERSION="$INPUT_VERSION"
-          else
-            VERSION="$(python3 scripts/auto_sync_sickgear.py next-version "${INPUT_BUMP:-patch}")"
-          fi
-          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Version must be vMAJOR.MINOR.PATCH with no leading zeros."
-            exit 1
-          fi
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          skip_release() {
+            echo "::notice::$1"
+            echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
           sha="$(git rev-parse HEAD)"
           current_main="$(gh api repos/pomercier/SickShift/git/ref/heads/main --jq '.object.sha')"
           if [[ "$sha" != "$current_main" ]]; then
-            echo "::error::main moved; refusing to release a stale commit."
-            exit 1
+            skip_release "Superseded commit $sha; main is $current_main. Nothing to publish."
           fi
-          published_sha="$(gh release view --repo pomercier/SickShift --json targetCommitish --jq '.targetCommitish' 2>/dev/null || true)"
-          if [[ "$published_sha" == "$sha" && -z "$INPUT_VERSION" ]]; then
-            echo "already_published=true" >> "$GITHUB_OUTPUT"
-            echo "This exact commit already has a stable release."
-            exit 0
+
+          # Resolve the actual release tag to its commit, rather than relying on
+          # targetCommitish (which may be a branch name or a historical SHA).
+          published_tag="$(gh release list --repo pomercier/SickShift --limit 1 \
+            --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty')"
+          if [[ -n "$published_tag" ]]; then
+            published_sha="$(git rev-parse --verify "refs/tags/$published_tag^{commit}")"
+            if [[ "$published_sha" == "$sha" && ( -z "$INPUT_VERSION" || "$INPUT_VERSION" == "$published_tag" ) ]]; then
+              skip_release "Commit $sha is already published as $published_tag."
+            fi
           fi
-          echo "already_published=false" >> "$GITHUB_OUTPUT"
-          if [[ -n "$(git ls-remote --tags origin "refs/tags/$VERSION")" ]] ||
-             gh release view "$VERSION" --repo pomercier/SickShift >/dev/null 2>&1; then
-            echo "::error::Release or tag already exists: $VERSION"
-            exit 1
-          fi
-          # Wait up to 8 minutes for in-flight CI checks on HEAD before enforcing pass
+
+          # A successful automatic completion can arrive before the other
+          # required workflow finishes. Its completion will trigger us again.
+          # Explicit dispatches retain the wait and genuine validation failure.
           for required_workflow in sickshift-ci.yml bootstrap-platforms.yml; do
             successful_run=""
             for attempt in $(seq 1 24); do
@@ -93,9 +93,12 @@ jobs:
               if [[ -n "$successful_run" ]]; then
                 break
               fi
+              if [[ "$AUTOMATIC" == "true" ]]; then
+                skip_release "Waiting for successful $required_workflow on $sha; no release attempted."
+              fi
               in_flight="$(gh run list --repo pomercier/SickShift \
                 --workflow "$required_workflow" --commit "$sha" \
-                --json status --jq '[.[] | select(.status=="queued" or .status=="in_progress")] | length')"
+                --json status --jq '[.[] | select(.status=="queued" or .status=="in_progress" or .status=="pending" or .status=="waiting")] | length')"
               if [[ "$in_flight" == "0" ]]; then
                 break
               fi
@@ -107,6 +110,27 @@ jobs:
             fi
             echo "Verified $required_workflow: $successful_run"
           done
+
+          # main may have advanced while an explicit dispatch waited for CI.
+          current_main="$(gh api repos/pomercier/SickShift/git/ref/heads/main --jq '.object.sha')"
+          if [[ "$sha" != "$current_main" ]]; then
+            skip_release "Superseded during validation: $sha; main is $current_main."
+          fi
+          if [[ -n "$INPUT_VERSION" ]]; then
+            VERSION="$INPUT_VERSION"
+          else
+            VERSION="$(python3 scripts/auto_sync_sickgear.py next-version "${INPUT_BUMP:-patch}")"
+          fi
+          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Version must be vMAJOR.MINOR.PATCH with no leading zeros."
+            exit 1
+          fi
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/$VERSION")" ]] ||
+             gh release view "$VERSION" --repo pomercier/SickShift >/dev/null 2>&1; then
+            echo "::error::Release or tag already exists: $VERSION"
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "semver=${VERSION#v}" >> "$GITHUB_OUTPUT"
           echo "release_sha=$sha" >> "$GITHUB_OUTPUT"
@@ -114,7 +138,7 @@ jobs:
   validate-and-push-docker:
     name: Validate and publish versioned official Docker image
     needs: prepare-release
-    if: needs.prepare-release.outputs.already_published != 'true'
+    if: needs.prepare-release.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:

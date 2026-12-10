@@ -1,5 +1,9 @@
 """Safeguard the single-main upstream workflow, arbitration, watchdog, Docker, and verified releases."""
 import unittest
+import os
+import subprocess
+import tempfile
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +23,65 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn('gh release create "$VERSION"', published)
         self.assertIn('--target "$RELEASE_SHA"', published)
         self.assertIn("docker buildx imagetools create", published)
+
+    def test_release_gate_is_idempotent_and_fail_closed(self):
+        workflow = (ROOT / ".github/workflows/publish-release.yml").read_text(encoding="utf-8")
+        gate = textwrap.dedent(workflow.split("        id: ver\n", 1)[1]
+                               .split("        run: |\n", 1)[1]
+                               .split("\n  validate-and-push-docker:", 1)[0])
+        stubs = {
+            "git": """#!/bin/bash
+case "$1" in
+  rev-parse) if [[ "$2" == --verify ]]; then echo "$PUBLISHED_SHA"; else echo old; fi ;;
+  ls-remote) [[ "$COLLISION" == yes ]] && echo "old refs/tags/v1.3.15"; exit 0 ;;
+  *) exit 99 ;;
+esac
+""",
+            "gh": """#!/bin/bash
+case "$1 $2" in
+  "api repos/pomercier/SickShift/git/ref/heads/main") echo "$MAIN_SHA" ;;
+  "release list") echo "$PUBLISHED_TAG" ;;
+  "release view") exit 1 ;;
+  "run list")
+    if [[ "$*" == *"--status success"* ]]; then
+      if [[ "$*" == *"$MISSING_CHECK"* && -n "$MISSING_CHECK" ]]; then exit 0; fi
+      echo 123
+    else echo 0; fi ;;
+  *) exit 99 ;;
+esac
+""",
+            "python3": "#!/bin/bash\necho v1.3.15\n",
+        }
+        scenarios = [
+            ("stale", {"MAIN_SHA": "new"}, 0, False, "Superseded"),
+            ("already tagged", {"PUBLISHED_TAG": "v1.3.14", "PUBLISHED_SHA": "old"}, 0, False, "already published"),
+            ("CI delayed", {"MISSING_CHECK": "bootstrap-platforms.yml"}, 0, False, "Waiting for successful"),
+            ("ready", {}, 0, True, "Verified bootstrap-platforms.yml"),
+            ("manual failed checks", {"AUTOMATIC": "false", "MISSING_CHECK": "bootstrap-platforms.yml"}, 1, False, "No successful"),
+            ("tag collision", {"COLLISION": "yes"}, 1, False, "already exists"),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name, content in stubs.items():
+                path = root / name
+                path.write_text(content, encoding="utf-8")
+                path.chmod(0o755)
+            for label, overrides, code, ready, message in scenarios:
+                with self.subTest(label=label):
+                    output, summary = root / "output", root / "summary"
+                    output.write_text("")
+                    summary.write_text("")
+                    env = dict(os.environ, PATH=f"{td}:{os.environ['PATH']}",
+                               GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary),
+                               MAIN_SHA="old", PUBLISHED_TAG="", PUBLISHED_SHA="",
+                               MISSING_CHECK="", COLLISION="", INPUT_VERSION="",
+                               INPUT_BUMP="patch", AUTOMATIC="true")
+                    env.update(overrides)
+                    result = subprocess.run(["bash", "-c", gate], env=env, capture_output=True, text=True)
+                    self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                    self.assertEqual(ready, "ready=true" in output.read_text())
+                    self.assertIn(message, result.stdout)
+        self.assertIn("if: needs.prepare-release.outputs.ready == 'true'", workflow)
 
     def test_upstream_has_protected_three_stage_sync(self):
         upstream = (ROOT / ".github/workflows/upstream-watch.yml").read_text(encoding="utf-8")
