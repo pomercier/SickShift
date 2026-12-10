@@ -44,9 +44,15 @@ if False:
 OFFICIAL_OWNER = 'pomercier'
 OFFICIAL_REPO = 'SickShift'
 OFFICIAL_BRANCH = 'main'
+OFFICIAL_UPDATE_REF = 'refs/sickshift/updates/main'
 OFFICIAL_GIT_URL = 'https://github.com/pomercier/SickShift.git'
 OFFICIAL_RELEASES = 'https://github.com/pomercier/SickShift/releases'
 OFFICIAL_PYTHON_URL = 'https://raw.githubusercontent.com/pomercier/SickShift/main/sickshift/py_requirement.data'
+
+
+class NoUpdateRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def container_install():
@@ -172,7 +178,7 @@ class SoftwareUpdater(Job):
         """
         get the required Python version from remote source
         """
-        data = get_url(OFFICIAL_PYTHON_URL, failure_monitor=False)
+        data = get_url(OFFICIAL_PYTHON_URL, failure_monitor=False, allow_redirects=False)
         try:
             self._min_python = (100, 0)  # set default to absurdly high to prevent update
             if isinstance(data, string_types):
@@ -239,8 +245,7 @@ class SoftwareUpdater(Job):
                 ui.notifications.message(msg)
             return False
 
-        if not sickshift.UPDATE_AUTO:
-            self.updater.set_newest_text()
+        self.updater.set_newest_text()
 
         return True
 
@@ -474,11 +479,12 @@ class GitUpdateManager(UpdateManager):
             logger.error('Refusing redirected SickShift update URL')
             return
         _, _, status = self._run_git(['-c', 'http.followRedirects=false', 'fetch',
-                                      '--no-tags', OFFICIAL_GIT_URL, 'refs/heads/main'])
+                                      '--no-tags', '--no-write-fetch-head', OFFICIAL_GIT_URL,
+                                      '+refs/heads/main:' + OFFICIAL_UPDATE_REF])
         if status:
             logger.error('Unable to contact official SickShift repository')
             return
-        sha, _, status = self._run_git(['rev-parse', '--verify', 'FETCH_HEAD'])
+        sha, _, status = self._run_git(['rev-parse', '--verify', OFFICIAL_UPDATE_REF + '^{commit}'])
         if status or not re.fullmatch(r'[0-9a-f]{40}', sha or ''):
             return
         counts, _, status = self._run_git(['rev-list', '--left-right', '--count', f'{sha}...HEAD'])
@@ -682,7 +688,13 @@ class SourceUpdateManager(UpdateManager):
             # retrieve file
             logger.log(f'Downloading update from {tar_download_url!r}')
             tar_download_path = os.path.join(sg_update_dir, 'sg-update.tar')
-            urllib.request.urlretrieve(tar_download_url, tar_download_path)
+            opener = urllib.request.build_opener(NoUpdateRedirects())
+            with opener.open(tar_download_url, timeout=60) as response:
+                if response.geturl() != tar_download_url:
+                    logger.error('Refusing redirected SickShift source archive')
+                    return False
+                with open(tar_download_path, 'wb') as destination:
+                    shutil.copyfileobj(response, destination)
 
             if not os.path.isfile(tar_download_path):
                 logger.error(f'Unable to retrieve new version from {tar_download_url}, can\'t update')
@@ -705,7 +717,7 @@ class SourceUpdateManager(UpdateManager):
             # find update dir name
             update_dir_contents = [x for x in os.listdir(sg_update_dir) if
                                    os.path.isdir(os.path.join(sg_update_dir, x))]
-            if 1 != len(update_dir_contents):
+            if update_dir_contents != [f'{OFFICIAL_REPO}-{target}']:
                 logger.error(f'Invalid update data, update failed: {update_dir_contents}')
                 return False
             content_dir = os.path.join(sg_update_dir, update_dir_contents[0])

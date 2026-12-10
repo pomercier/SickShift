@@ -3,7 +3,7 @@ name: Publish SickShift release
 # Triggered manually or programmatically by auto_sync_sickgear.py on validated main commits.
 on:
   workflow_run:
-    workflows: ["SickShift release checks"]
+    workflows: ["SickShift release checks", "Cross-platform Python bootstrap"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -32,13 +32,14 @@ concurrency:
 jobs:
   prepare-release:
     name: Verify checks and determine immutable version
-    if: github.repository == 'pomercier/SickShift' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    if: github.repository == 'pomercier/SickShift' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       version: ${{ steps.ver.outputs.version }}
       semver: ${{ steps.ver.outputs.semver }}
       release_sha: ${{ steps.ver.outputs.release_sha }}
+      already_published: ${{ steps.ver.outputs.already_published }}
     steps:
       - name: Checkout exact source revision
         uses: actions/checkout@v7.0.1
@@ -69,6 +70,13 @@ jobs:
             echo "::error::main moved; refusing to release a stale commit."
             exit 1
           fi
+          published_sha="$(gh release view --repo pomercier/SickShift --json targetCommitish --jq '.targetCommitish' 2>/dev/null || true)"
+          if [[ "$published_sha" == "$sha" && -z "$INPUT_VERSION" ]]; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "This exact commit already has a stable release."
+            exit 0
+          fi
+          echo "already_published=false" >> "$GITHUB_OUTPUT"
           if [[ -n "$(git ls-remote --tags origin "refs/tags/$VERSION")" ]] ||
              gh release view "$VERSION" --repo pomercier/SickShift >/dev/null 2>&1; then
             echo "::error::Release or tag already exists: $VERSION"
@@ -106,6 +114,7 @@ jobs:
   validate-and-push-docker:
     name: Validate and publish versioned official Docker image
     needs: prepare-release
+    if: needs.prepare-release.outputs.already_published != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:

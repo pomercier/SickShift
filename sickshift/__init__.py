@@ -900,12 +900,12 @@ def init_stage_1(console_logging):
     WANTED_BEGIN_DEFAULT = check_setting_int(CFG, 'General', 'wanted_begin_default', 0)
     WANTED_LATEST_DEFAULT = check_setting_int(CFG, 'General', 'wanted_latest_default', 0)
 
-    UPDATE_NOTIFY = bool(check_setting_int(CFG, 'General', 'update_notify', None))
-    if None is UPDATE_NOTIFY:
-        UPDATE_NOTIFY = check_setting_int(CFG, 'General', 'version_notify', 1)  # deprecated 2020.11.21 no config update
-    UPDATE_AUTO = False  # Updates are integrated through reviewed GitHub pull requests.
-    if None is UPDATE_AUTO:
-        UPDATE_AUTO = check_setting_int(CFG, 'General', 'auto_update', 0)  # deprecated 2020.11.21 no config update
+    update_notify = check_setting_int(CFG, 'General', 'update_notify', None)
+    UPDATE_NOTIFY = bool(check_setting_int(CFG, 'General', 'version_notify', 1)
+                         if update_notify is None else update_notify)
+    update_auto = check_setting_int(CFG, 'General', 'update_auto', None)
+    UPDATE_AUTO = bool(check_setting_int(CFG, 'General', 'auto_update', 0)
+                       if update_auto is None else update_auto)
     UPDATE_INTERVAL = max(
         MIN_UPDATE_INTERVAL,
         check_setting_int(CFG, 'General', 'update_interval', DEFAULT_UPDATE_INTERVAL))

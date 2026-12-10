@@ -8,7 +8,7 @@ sys.path.insert(1, abspath(join(dirname(__file__), '..')))
 sys.path.insert(1, abspath(join(dirname(__file__), '..', 'lib')))
 
 from sickshift import logger
-from sickshift.version_checker import log_output, GitUpdateManager, SourceUpdateManager, SoftwareUpdater, OFFICIAL_GIT_URL, OFFICIAL_PYTHON_URL
+from sickshift.version_checker import log_output, GitUpdateManager, SourceUpdateManager, SoftwareUpdater, OFFICIAL_GIT_URL, OFFICIAL_PYTHON_URL, OFFICIAL_UPDATE_REF
 import sickshift
 
 
@@ -50,7 +50,8 @@ class OfficialUpdateTests(unittest.TestCase):
         with patch.object(sickshift, 'GIT_REMOTE', 'upstream'):
             self.assertTrue(updater.need_update())
         self.assertIn(call(['-c', 'http.followRedirects=false', 'fetch', '--no-tags',
-                            OFFICIAL_GIT_URL, 'refs/heads/main']), updater._run_git.call_args_list)
+                            '--no-write-fetch-head', OFFICIAL_GIT_URL, '+refs/heads/main:' + OFFICIAL_UPDATE_REF]), updater._run_git.call_args_list)
+        self.assertIn(call(['rev-parse', '--verify', OFFICIAL_UPDATE_REF + '^{commit}']), updater._run_git.call_args_list)
         updater.set_newest_text()
         self.assertIn('github.com/pomercier/SickShift/compare/', sickshift.NEWEST_VERSION_STRING)
         self.assertIn('64 commits behind', sickshift.NEWEST_VERSION_STRING)
@@ -104,7 +105,7 @@ class OfficialUpdateTests(unittest.TestCase):
         with patch.object(SoftwareUpdater, 'find_install_type', return_value='source'), patch('sickshift.version_checker.get_url', return_value='3.10') as get:
             updater = SoftwareUpdater()
             self.assertTrue(updater.is_updatable)
-            get.assert_called_once_with(OFFICIAL_PYTHON_URL, failure_monitor=False)
+            get.assert_called_once_with(OFFICIAL_PYTHON_URL, failure_monitor=False, allow_redirects=False)
 
     def test_container_cannot_self_update(self):
         with patch.dict(os.environ, {'SICKSHIFT_CONTAINER': '1'}), patch.object(SoftwareUpdater, 'find_install_type', return_value='source'), patch('sickshift.version_checker.ui.notifications.message') as msg:
@@ -114,6 +115,18 @@ class OfficialUpdateTests(unittest.TestCase):
             self.assertFalse(updater.update())
             updater.updater.need_update.assert_not_called()
             self.assertIn('github.com/pomercier/SickShift/releases', msg.call_args.args[0])
+
+    def test_runtime_software_update_routes_cannot_reference_upstream(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        for path in ('sickshift/version_checker.py', 'sickshift/db.py', 'gui/slick/interfaces/default/config.tmpl'):
+            with self.subTest(path=path):
+                content = (root / path).read_text(encoding='utf-8').lower()
+                self.assertNotIn('github.com/sickgear/', content)
+                self.assertNotIn('githubusercontent.com/sickgear/', content)
+        self.assertNotIn('exec(module', (root / 'sickshift/db.py').read_text(encoding='utf-8'))
+        self.assertEqual('pomercier', GitUpdateManager.get_github_repo_user())
+        self.assertEqual('SickShift', GitUpdateManager.get_github_repo())
 
 
 if '__main__' == __name__:

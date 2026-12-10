@@ -49,7 +49,7 @@ class GitHub(object):
         if params and type(params) is dict:
             url += f'?{"&".join([f"{x!s}={params[x]!s}" for x in params])}'
 
-        parsed_json = helpers.get_url(url, parse_json=True)
+        parsed_json = helpers.get_url(url, parse_json=True, allow_redirects=False)
         if not parsed_json:
             return []
 

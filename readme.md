@@ -139,6 +139,13 @@ py sickshift.py --nolaunch --datadir ./data
 
 Install **FFmpeg** and **ffprobe** separately if you want hover video previews. Ordinary show management does not require them. For full installation, systemd service, and configuration details, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
+## Updates
+
+- Native installations check and retrieve application updates exclusively from `pomercier/SickShift:main`. Enable notifications or optional automatic updates in General settings; no upstream repository configuration is needed.
+- Docker installations use `docker pull ghcr.io/pomercier/sickshift` (or `docker compose pull && docker compose up -d`), never an in-container code update.
+- Upstream integration is a maintainer-only GitHub workflow. Normal third-party metadata providers are independent of the application update channel.
+- Downgrades requiring an unsupported database schema must use a compatible backup; executable rollback scripts are never fetched from upstream at runtime.
+
 ## Releases & Issue Reporting
 
 - **Official releases:** [GitHub Releases](https://github.com/pomercier/SickShift/releases)

@@ -865,37 +865,18 @@ def backup_database(db_connection, filename, version):
 
 
 def get_rollback_module():
-    import types
-    from . import helpers
+    """Only execute rollback code shipped in an official SickShift release.
 
-    module_urls = [
-        'https://raw.githubusercontent.com/SickGear/sickgear.extdata/main/SickGear/Rollback/rollback_sg.py']
-
+    Never download or execute Python code at runtime from an upstream repository.
+    When no reviewed rollback module is packaged, the existing version checks
+    reject an unsupported downgrade; restore a compatible local backup instead.
+    """
     try:
-        hdr = '# SickShift Rollback Module'
-        module = ''
-        fetched = False
-
-        for t in range(1, 4):
-            for url in module_urls:
-                try:
-                    module = helpers.get_url(url)
-                    if module and module.startswith(hdr):
-                        fetched = True
-                        break
-                except (BaseException, Exception):
-                    continue
-            if fetched:
-                break
-            time.sleep(30)
-
-        if fetched:
-            loaded = types.ModuleType('DbRollback')
-            exec(module, loaded.__dict__)
-            return loaded
-
-    except (BaseException, Exception):
-        pass
+        from . import rollback
+        return rollback
+    except ImportError:
+        logger.warning('No packaged SickShift rollback module; restore a compatible database backup.')
+        return None
 
 
 def delete_old_db_backups(target):

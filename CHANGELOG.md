@@ -13,6 +13,8 @@ SickShift follows [Semantic Versioning](https://semver.org/):
 - Pin application update checks and downloads to the official SickShift repository and main branch, regardless of legacy Git settings.
 - Allow clean Git installations to fast-forward safely; source archives use the verified commit SHA. Docker installations update through official GHCR images rather than modifying container files.
 - Add regression checks to the release pipeline.
+- Preserve automatic-update preferences, isolate the official Git ref from concurrent fetches, reject source archive redirects and remove runtime downloads of upstream rollback code.
+- Trigger release publication again when delayed cross-platform validation completes.
 
 ## [1.3.0] - 2026-11-27
 
