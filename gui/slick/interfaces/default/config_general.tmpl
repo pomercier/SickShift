@@ -752,43 +752,10 @@
 					<fieldset class="component-group-list">
 
 #if not $sg_var('EXT_UPDATES')
-						<div class="field-pair#if $sg_str('BRANCH', 'master') == 'master'# adv#end if#">
-							<label>
-								<span class="component-title">Branch version:</span>
-								<span class="component-desc">
-									<select id="branchVersion" class="form-control form-control-inline input-sm pull-left max300">
-										<option>Loading list from github</option>
-									</select>
-									<input class="btn btn-inline" style="margin-left:6px" type="button" id="branch-checkout" value="Checkout Branch" disabled="disabled">
-									<div class="clear-left"><p>select branch to use (restart required)</p></div>
-								</span>
-							</label>
-						</div>
-
-#if $sg_str('BRANCH', 'main') != 'main'
-							<div class="field-pair">
-								<label>
-									<span class="component-title">Pull request:</span>
-									<span class="component-desc">
-										<select id="pullRequestVersion" class="form-control form-control-inline input-sm pull-left max300">
-											<option>Loading list from github</option>
-										</select>
-										<input class="btn btn-inline" style="margin-left: 6px;" type="button" id="pull-request-checkout" value="Checkout Pull Request" disabled="disabled">
-										<div class="clear-left"><p>select pull request to test (restart required)</p></div>
-									</span>
-								</label>
-							</div>
-#end if
-
-						<div class="field-pair adv">
-							<label for="git_remote">
-								<span class="component-title">Git remote for branch</span>
-								<span class="component-desc">
-									<input type="text" name="git_remote" id="git_remote" value="$sg_str('GIT_REMOTE')" class="form-control input-sm input300" autocorrect="off" autocapitalize="off" spellcheck="false">
-									<div class="clear-left"><p>default:origin. Access repo configured remotes (save then refresh browser)</p></div>
-								</span>
-							</label>
-						</div>
+                        <div class="field-pair">
+                            <span class="component-title">Official update source</span>
+                            <span class="component-desc"><a href="https://github.com/pomercier/SickShift/releases" target="_blank" rel="noopener noreferrer">SickShift GitHub (main)</a></span>
+                        </div>
 
 						<div class="field-pair adv">
 							<label>

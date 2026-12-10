@@ -771,10 +771,10 @@ def init_stage_1(console_logging):
     WANTEDLIST_CACHE = common.WantedQualities()
 
     # wanted branch
-    BRANCH = check_setting_str(CFG, 'General', 'branch', '')
+    BRANCH = version_checker.OFFICIAL_BRANCH
 
     # git_remote
-    GIT_REMOTE = check_setting_str(CFG, 'General', 'git_remote', 'origin')
+    GIT_REMOTE = version_checker.OFFICIAL_GIT_URL
 
     ACTUAL_CACHE_DIR = check_setting_str(CFG, 'General', 'cache_dir', 'cache')
 
@@ -1464,8 +1464,9 @@ def init_stage_1(console_logging):
                     CUR_COMMIT_BRANCH = tmp_branch
             update_config = True
 
-    EXT_UPDATES = (35 > len(CUR_COMMIT_HASH) or not bool(re.match('^[a-z0-9]+$', CUR_COMMIT_HASH))) and \
-        ('docker/other', 'snap')['snap' in CUR_COMMIT_HASH]
+    EXT_UPDATES = 'docker' if version_checker.container_install() else (
+        'snap' if 'snap' in CUR_COMMIT_HASH else
+        ('docker/other' if CUR_COMMIT_HASH and not re.fullmatch(r'[0-9a-f]{40}', CUR_COMMIT_HASH) else False))
 
     if not os.path.isfile(CONFIG_FILE):
         logger.debug(f'Unable to find \'{CONFIG_FILE}\', all settings will be default!')

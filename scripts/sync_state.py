@@ -140,6 +140,8 @@ CRITICAL_PROTECTED_PATHS: tuple[str, ...] = (
     "scripts/arbitration.py",
     "scripts/watchdog.py",
     "scripts/check_release.py",
+    "sickshift/version_checker.py",
+    "tests/version_checker_tests.py",
     "Dockerfile",
     ".dockerignore",
     "docker-compose.yml",

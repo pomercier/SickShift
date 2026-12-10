@@ -60,6 +60,7 @@ VALIDATION_TEST_MODULES: tuple[str, ...] = (
     "tests.bootstrap_dependencies_tests",
     "tests.preview_availability_tests",
     "tests.workflow_policy_tests",
+    "tests.version_checker_tests",
     "tests.network_logo_tests",
     "tests.dashboard_health_tests",
     "tests.frontend_sanity_tests",

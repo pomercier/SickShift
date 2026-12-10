@@ -35,5 +35,5 @@ A failed build or validation gate **never** replaces `:latest`.
 
 ## Updating & Rolling Back
 
-- **Update:** `docker compose pull && docker compose up -d`
+- **Update:** `docker pull ghcr.io/pomercier/sickshift` (implicitly pulls the latest validated release). For Compose: `docker compose pull && docker compose up -d`. Never update application files from inside a running container.
 - **Rollback:** Change `image: ghcr.io/pomercier/sickshift:latest` to a previous immutable tag (e.g., `ghcr.io/pomercier/sickshift:1.2.6`), then run `docker compose pull && docker compose up -d`. Persistent data in `/data` and media in `/shows` are preserved across updates and rollbacks.

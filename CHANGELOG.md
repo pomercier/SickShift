@@ -8,6 +8,12 @@ SickShift follows [Semantic Versioning](https://semver.org/):
 - **MINOR** (`x.Y.0`): backwards-compatible features, major upstream SickGear releases, or significant operational upgrades.
 - **MAJOR** (`X.0.0`): deliberate breaking compatibility changes.
 
+## [Unreleased]
+
+- Pin application update checks and downloads to the official SickShift repository and main branch, regardless of legacy Git settings.
+- Allow clean Git installations to fast-forward safely; source archives use the verified commit SHA. Docker installations update through official GHCR images rather than modifying container files.
+- Add regression checks to the release pipeline.
+
 ## [1.3.0] - 2026-11-27
 
 ### Upstream Synchronization

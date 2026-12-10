@@ -2119,7 +2119,7 @@ class Home(MainHandler):
         t = PageTemplate(web_handler=self, file='viewchanges.tmpl')
 
         t.changelist = [{'type': 'rel', 'ver': '', 'date': 'Nothing to display at this time'}]
-        url = 'https://raw.githubusercontent.com/wiki/SickGear/SickGear/sickgear/CHANGES.md'
+        url = 'https://raw.githubusercontent.com/pomercier/SickShift/main/CHANGES.md'
         response = helpers.get_url(url)
         if not response:
             return t.respond()
@@ -9616,7 +9616,7 @@ class ConfigGeneral(Config):
         sickshift.ALLOW_ANYIP = config.checkbox_to_value(allow_anyip)
 
         # Advanced
-        sickshift.GIT_REMOTE = git_remote
+        sickshift.GIT_REMOTE = sickshift.version_checker.OFFICIAL_GIT_URL
         sickshift.GIT_PATH = git_path
         sickshift.CPU_PRESET = cpu_preset
         sickshift.ANON_REDIRECT = anon_redirect

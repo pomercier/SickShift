@@ -1,6 +1,6 @@
 services:
   sickshift:
-    image: ghcr.io/pomercier/sickshift:latest
+    image: ghcr.io/pomercier/sickshift
     container_name: sickshift
     restart: unless-stopped
     ports:

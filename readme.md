@@ -62,7 +62,7 @@ Use the included [`docker-compose.yml`](docker-compose.yml):
 ```yaml
 services:
   sickshift:
-    image: ghcr.io/pomercier/sickshift:latest
+    image: ghcr.io/pomercier/sickshift
     container_name: sickshift
     restart: unless-stopped
     ports:
@@ -82,6 +82,14 @@ docker compose up -d
 Open `http://localhost:8081` (or `http://localhost:8081/dashboard`). Legacy `sickbeard.db` files inside `/data` are automatically and non-destructively migrated to `sickshift.db` on first startup.
 
 ### Update to the latest validated release
+
+The official image needs no version suffix: Docker automatically uses the `latest` tag.
+
+```sh
+docker pull ghcr.io/pomercier/sickshift
+```
+
+For Compose deployments, pull and recreate the container (persistent data is preserved):
 
 ```sh
 docker compose pull

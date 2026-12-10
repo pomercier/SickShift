@@ -41,6 +41,18 @@ if False:
     from typing import AnyStr, Optional, Tuple
 
 
+OFFICIAL_OWNER = 'pomercier'
+OFFICIAL_REPO = 'SickShift'
+OFFICIAL_BRANCH = 'main'
+OFFICIAL_GIT_URL = 'https://github.com/pomercier/SickShift.git'
+OFFICIAL_RELEASES = 'https://github.com/pomercier/SickShift/releases'
+OFFICIAL_PYTHON_URL = 'https://raw.githubusercontent.com/pomercier/SickShift/main/sickshift/py_requirement.data'
+
+
+def container_install():
+    return os.environ.get('SICKSHIFT_CONTAINER') == '1'
+
+
 def log_output(output):
     # type: (Optional[AnyStr]) -> AnyStr
     """
@@ -160,10 +172,7 @@ class SoftwareUpdater(Job):
         """
         get the required Python version from remote source
         """
-        branch = self.get_branch()
-        branch = ('dev', branch)[branch in ('main', 'dev')]
-        data = get_url(rf'https://github.com/SickGear/SickGear/raw/{branch}/sickgear/py_requirement.data',
-                       failure_monitor=False)
+        data = get_url(OFFICIAL_PYTHON_URL, failure_monitor=False)
         try:
             self._min_python = (100, 0)  # set default to absurdly high to prevent update
             if isinstance(data, string_types):
@@ -194,7 +203,7 @@ class SoftwareUpdater(Job):
             'git': running from source using git
             'source': running from source without git
         """
-        return ('source', 'git')[os.path.isdir(os.path.join(sickshift.PROG_DIR, '.git'))]
+        return ('source', 'git')[os.path.exists(os.path.join(sickshift.PROG_DIR, '.git'))]
 
     def check_for_new_version(self, force=False):
         """
@@ -204,6 +213,13 @@ class SoftwareUpdater(Job):
         :returns: True when a new software version is available
         :rtype: bool
         """
+
+        if container_install() or sickshift.EXT_UPDATES:
+            sickshift.NEWEST_VERSION_STRING = None
+            if force:
+                ui.notifications.message('Update SickShift using the official image (docker pull ghcr.io/pomercier/sickshift) or release: '
+                                         + OFFICIAL_RELEASES)
+            return False
 
         if not sickshift.UPDATE_NOTIFY and not sickshift.UPDATE_AUTO and not force:
             logger.log('Checking not enabled for software updates')
@@ -237,12 +253,11 @@ class SoftwareUpdater(Job):
                           '.'.join(['%s' % _v for _v in self.required_python])))
 
     def update(self):
-        logger.warning('SickShift code updates require the reviewed upstream integration workflow; no files changed.')
-        return False
-
-    def _legacy_update_disabled(self):
-        # update branch with current config branch value
-        self.updater.branch = sickshift.BRANCH
+        if container_install() or sickshift.EXT_UPDATES:
+            logger.warning('Use the official SickShift release or Docker image; in-place updates are disabled.')
+            return False
+        self.updater.branch = OFFICIAL_BRANCH
+        sickshift.BRANCH = OFFICIAL_BRANCH
 
         response = Scheduler.blocking_jobs()
         if response:
@@ -254,11 +269,10 @@ class SoftwareUpdater(Job):
             return False
 
         # check for updates
-        if self.updater.need_update():
-            return self.updater.update()
+        return self.updater.update()
 
     def fetch(self, pull_request):
-        return self.updater.fetch(pull_request)
+        return False
 
     def list_remote_branches(self):
         return self.updater.list_remote_branches()
@@ -273,11 +287,11 @@ class SoftwareUpdater(Job):
 class UpdateManager(object):
     @staticmethod
     def get_github_repo_user():
-        return 'SickGear'
+        return OFFICIAL_OWNER
 
     @staticmethod
     def get_github_repo():
-        return 'SickGear'
+        return OFFICIAL_REPO
 
     @staticmethod
     def get_update_url():
@@ -291,11 +305,8 @@ class GitUpdateManager(UpdateManager):
         self.github_repo_user = self.get_github_repo_user()
         self.github_repo = self.get_github_repo()
 
-        self.branch = self._find_installed_branch()
-        if '' == self.branch:
-            self.branch = sickshift.BRANCH
-        if self.branch and self.branch != sickshift.BRANCH:
-            sickshift.BRANCH = self.branch
+        self.branch = OFFICIAL_BRANCH
+        sickshift.BRANCH = OFFICIAL_BRANCH
 
         self._cur_commit_hash = None
         self._newest_commit_hash = None
@@ -303,7 +314,7 @@ class GitUpdateManager(UpdateManager):
         self._old_branch = None
         self._num_commits_behind = 0
         self._num_commits_ahead = 0
-        self._cur_pr_number = self.get_cur_pr_number()
+        self._cur_pr_number = None
 
     def _find_working_git(self):
 
@@ -392,7 +403,8 @@ class GitUpdateManager(UpdateManager):
             # a caller that expects a fail, and says why, has it logged only as debug
             (logger.error, logger.debug)[fail_ok](f'Failed: {cmd} returned: {output}')
 
-        elif 128 == exit_status or 'fatal:' in output or err:
+        elif 128 == exit_status or 'fatal:' in (output or '') or err:
+            output = output or ''
             if 'unsafe repository' not in output and 'fatal:' in output:
                 try:
                     outp, err, exit_status = cmdline_runner([git_path] + ['rev-parse', 'HEAD'],
@@ -453,68 +465,27 @@ class GitUpdateManager(UpdateManager):
         return ''
 
     def _check_github_for_update(self):
-        """
-        Uses git commands to check if there is a newer version that the provided
-        commit hash. If there is a newer version it sets _num_commits_behind.
-        """
-
-        self._num_commits_behind = 0
-        self._num_commits_ahead = 0
-
-        # get all new info from GitHub
-        _, _, exit_status = self._run_git(['fetch', f'{sickshift.GIT_REMOTE}'])
-
-        if 0 != exit_status:
-            logger.error("Unable to contact github, can't check for update")
+        """Compare HEAD exclusively with the official SickShift main branch."""
+        self._num_commits_behind = self._num_commits_ahead = 0
+        self._newest_commit_hash = None
+        # Ignore configured remotes/upstreams; reject URL rewrites and HTTP redirects.
+        url, _, status = self._run_git(['ls-remote', '--get-url', OFFICIAL_GIT_URL])
+        if status or url != OFFICIAL_GIT_URL:
+            logger.error('Refusing redirected SickShift update URL')
             return
-
-        if not self._cur_pr_number:
-
-            # get the latest commit_hash from remote
-            output, _, exit_status = self._run_git(['rev-parse', '--verify', '--quiet', '@{upstream}'], fail_ok=True)
-
-            if 0 == exit_status and output:
-                cur_commit_hash = output.strip()
-
-                if not re.match('^[a-z0-9]+$', cur_commit_hash):
-                    logger.debug("Output doesn't look like a hash, not using it")
-                    return
-
-                self._newest_commit_hash = cur_commit_hash
-                self._old_commit_hash = cur_commit_hash
-                self._old_branch = self._find_installed_branch()
-            elif 1 == exit_status:
-                # a local branch, one with no upstream, has nothing to update from
-                logger.warning('The checked out branch has no upstream branch, cannot check for update')
-                return
-            else:
-                logger.debug("git didn't return newest commit hash")
-                return
-
-            # get number of commits behind and ahead (option --count not supported git < 1.7.2)
-            output, _, exit_status = self._run_git(['rev-list', '--left-right', '@{upstream}...HEAD'])
-
-            if 0 == exit_status and output:
-
-                try:
-                    self._num_commits_behind = int(output.count('<'))
-                    self._num_commits_ahead = int(output.count('>'))
-
-                except (BaseException, Exception):
-                    logger.debug("git didn't return numbers for behind and ahead, not using it")
-                    return
-
-            logger.debug(f'cur_commit = {self._cur_commit_hash}'
-                         f', newest_commit = {self._newest_commit_hash}'
-                         f', num_commits_behind = {self._num_commits_behind}'
-                         f', num_commits_ahead = {self._num_commits_ahead}')
-        else:
-            # we need to treat pull requests specially as it doesn't seem possible to set their "@{upstream}" tag
-            output, _, _ = self._run_git(['ls-remote', f'{sickshift.GIT_REMOTE}',
-                                          f'refs/pull/{self._cur_pr_number}/head'])
-            self._newest_commit_hash = re.findall('(.*)\t', output)[0]
-            self._old_commit_hash = None
-            self._old_branch = None
+        _, _, status = self._run_git(['-c', 'http.followRedirects=false', 'fetch',
+                                      '--no-tags', OFFICIAL_GIT_URL, 'refs/heads/main'])
+        if status:
+            logger.error('Unable to contact official SickShift repository')
+            return
+        sha, _, status = self._run_git(['rev-parse', '--verify', 'FETCH_HEAD'])
+        if status or not re.fullmatch(r'[0-9a-f]{40}', sha or ''):
+            return
+        counts, _, status = self._run_git(['rev-list', '--left-right', '--count', f'{sha}...HEAD'])
+        if status or not re.fullmatch(r'\d+\s+\d+', counts or ''):
+            return
+        self._num_commits_behind, self._num_commits_ahead = map(int, counts.split())
+        self._newest_commit_hash = sha
 
     def set_newest_text(self):
         # if we're up-to-date then don't set this
@@ -546,31 +517,14 @@ class GitUpdateManager(UpdateManager):
         sickshift.NEWEST_VERSION_STRING = newest_text
 
     def need_update(self):
-
-        installed_branch = self._find_installed_branch()
-        if self.branch != installed_branch:
-            logger.debug(f'Branch checkout: {installed_branch}->{self.branch}')
-            return True
-
-        self._find_installed_version()
-        if not self._cur_commit_hash:
-            return True
-
-        self._old_branch = None
-        self._old_commit_hash = None
-        try:
-            self._check_github_for_update()
-        except (BaseException, Exception) as e:
-            logger.error(f'Unable to contact github, can"t check for update: {e!r}')
+        self.branch = OFFICIAL_BRANCH
+        if self._find_installed_branch() != OFFICIAL_BRANCH:
+            logger.warning('Only the official SickShift main branch supports automatic updates')
             return False
-
-        if 0 < self._num_commits_behind:
-            return True
-
-        if self._cur_pr_number and self._cur_commit_hash != self._newest_commit_hash:
-            return True
-
-        return False
+        if not self._find_installed_version():
+            return False
+        self._check_github_for_update()
+        return bool(self._newest_commit_hash and self._num_commits_behind and not self._num_commits_ahead)
 
     @staticmethod
     def _is_python_supported():
@@ -590,81 +544,40 @@ class GitUpdateManager(UpdateManager):
             return min_python <= sys.version_info[:3]
         return False
 
-    def revert_update(self):
-        if self._old_commit_hash:
-            if self._old_branch:
-                cur_branch = self._find_installed_branch()
-                if cur_branch and self._old_branch != cur_branch:
-                    # in case of a branch switch first switch back to old branch
-                    _, _, exit_status = self._run_git(['checkout', '-f', '-B', f'{self._old_branch}',
-                                                       f'{sickshift.GIT_REMOTE}/{self._old_branch}'])
-                    if 0 != exit_status:
-                        return exit_status
-            _, _, exit_status = self._run_git(['reset', '--hard', f'{self._old_commit_hash}'])
-            if 0 == exit_status:
-                self.branch = self._old_branch
-                sickshift.BRANCH = self.branch
-                self._cur_commit_hash = self._old_commit_hash
-                self._old_commit_hash = None
-                self._old_branch = None
-            return exit_status
-        return 1
-
     def update(self):
-        """
-        Calls git pull origin <branch> in order to update SickShift. Returns a bool depending
-        on the call's success.
-        """
-
-        self._old_branch = self._find_installed_branch()
-        self._old_commit_hash = self._cur_commit_hash
-
-        if self.branch == self._find_installed_branch():
-            if not self._cur_pr_number:
-                _, _, exit_status = self._run_git(['pull', '-f', '--no-rebase', f'{sickshift.GIT_REMOTE}',
-                                                   f'{self.branch}'])
-            else:
-                _, _, exit_status = self._run_git(['pull', '-f', '--no-rebase', f'{sickshift.GIT_REMOTE}',
-                                                   f'pull/{self._cur_pr_number}/head:{self.branch}'])
-
-        else:
-            self._run_git(['fetch', f'{sickshift.GIT_REMOTE}'])
-            _, _, exit_status = self._run_git(['checkout', '-f', '-B', f'{self.branch}',
-                                               f'{sickshift.GIT_REMOTE}/{self.branch}'])
-
-        try:
-            if 0 == exit_status:
-                # recheck that the checked out version supports this python version and revert if not
-                if self._old_commit_hash and not self._is_python_supported():
-                    if 0 != self.revert_update():
-                        logger.error('Failed to revert update')
-                    self._find_installed_version()
-                    return False
-
-                self._find_installed_version()
-
-                # Notify update successful
-                notifiers.notify_git_update(sickshift.CUR_COMMIT_HASH if sickshift.CUR_COMMIT_HASH else '')
-                return True
-
+        """Only fast-forward a clean main checkout to a verified SickShift commit."""
+        if container_install() or sickshift.EXT_UPDATES or not self.need_update():
             return False
-        finally:
-            self._old_branch = None
-            self._old_commit_hash = None
+        status, _, code = self._run_git(['status', '--porcelain', '--untracked-files=no'])
+        if code or status:
+            logger.warning('SickShift update postponed: local tracked changes must be preserved')
+            return False
+        target = self._newest_commit_hash
+        requirement, _, code = self._run_git(['show', target + ':sickshift/py_requirement.data'])
+        try:
+            if code or tuple(map(int, requirement.splitlines()[0].split('.'))) > sys.version_info[:3]:
+                return False
+        except (AttributeError, ValueError, IndexError):
+            return False
+        _, _, code = self._run_git(['merge', '--ff-only', target])
+        if code:
+            return False
+        self._find_installed_version()
+        sickshift.CUR_COMMIT_BRANCH = OFFICIAL_BRANCH
+        notifiers.notify_git_update(sickshift.CUR_COMMIT_HASH or '')
+        return True
 
-    def list_remote_branches(self):
-        output, _, exit_status = self._run_git(['ls-remote', '--heads', f'{sickshift.GIT_REMOTE}'])
-        if 0 == exit_status and output:
-            return re.findall(r'\S+\Wrefs/heads/(.*)', output)
+    @staticmethod
+    def list_remote_branches():
+        return [OFFICIAL_BRANCH]
+
+    @staticmethod
+    def list_remote_pulls():
         return []
 
-    def list_remote_pulls(self):
-        gh = github.GitHub(self.github_repo_user, self.github_repo, self.branch)
-        return gh.pull_requests()
-
-    def fetch(self, pull_request):
-        _, _, exit_status = self._run_git(['fetch', '-f', f'{sickshift.GIT_REMOTE}', f'{pull_request}'])
-        return 0 == exit_status
+    @staticmethod
+    def fetch(pull_request):
+        return False
 
     def get_cur_pr_number(self):
         try:
@@ -680,9 +593,7 @@ class SourceUpdateManager(UpdateManager):
         self.github_repo_user = self.get_github_repo_user()
         self.github_repo = self.get_github_repo()
 
-        self.branch = sickshift.BRANCH
-        if '' == sickshift.BRANCH:
-            self.branch = self._find_installed_branch()
+        self.branch = OFFICIAL_BRANCH
 
         self._cur_commit_hash = sickshift.CUR_COMMIT_HASH
         self._newest_commit_hash = None
@@ -695,64 +606,31 @@ class SourceUpdateManager(UpdateManager):
         return sickshift.CUR_COMMIT_BRANCH
 
     def need_update(self):
-        # need this to run first to set self._newest_commit_hash
-        try:
-            self._check_github_for_update()
-        except (BaseException, Exception) as e:
-            logger.error(f'Unable to contact github, can"t check for update: {e!r}')
-            return False
-
-        installed_branch = self._find_installed_branch()
-        if self.branch != installed_branch:
-            logger.debug(f'Branch checkout: {installed_branch}->{self.branch}')
-            return True
-
-        if not self._cur_commit_hash or 0 < self._num_commits_behind:
-            return True
-
-        return False
+        self.branch = OFFICIAL_BRANCH
+        self._check_github_for_update()
+        return bool(self._newest_commit_hash and
+                    (not self._cur_commit_hash or self._num_commits_behind > 0))
 
     def _check_github_for_update(self):
-        """
-        Uses pygithub to ask GitHub if there is a newer version that the provided
-        commit hash. If there is a newer version it sets SickShift's version text.
-
-        commit_hash: hash that we're checking against
-        """
-
         self._num_commits_behind = 0
         self._newest_commit_hash = None
-
-        gh = github.GitHub(self.github_repo_user, self.github_repo, self.branch)
-
-        # try to get the newest commit hash and commits behind directly by comparing branch and current commit
-        if self._cur_commit_hash:
-            branch_compared = gh.compare(base=self.branch, head=self._cur_commit_hash)
-
-            if 'base_commit' in branch_compared:
-                self._newest_commit_hash = branch_compared['base_commit']['sha']
-
-            if 'behind_by' in branch_compared:
-                self._num_commits_behind = int(branch_compared['behind_by'])
-
-        # fall back and iterate over last 100 (items per page in gh_api) commits
-        if not self._newest_commit_hash:
-
-            for curCommit in gh.commits():
-                if not self._newest_commit_hash:
-                    self._newest_commit_hash = curCommit['sha']
-                    if not self._cur_commit_hash:
-                        break
-
-                if curCommit['sha'] == self._cur_commit_hash:
-                    break
-
-                # when _cur_commit_hash doesn't match anything _num_commits_behind == 100
-                self._num_commits_behind += 1
-
-        logger.debug(f'cur_commit = {self._cur_commit_hash}'
-                     f', newest_commit = {self._newest_commit_hash}'
-                     f', num_commits_behind = {self._num_commits_behind}')
+        gh = github.GitHub(OFFICIAL_OWNER, OFFICIAL_REPO, OFFICIAL_BRANCH)
+        try:
+            commits = gh.commits()
+            sha = commits[0]['sha']
+            if not re.fullmatch(r'[0-9a-f]{40}', sha):
+                return
+            if self._cur_commit_hash == sha:
+                self._newest_commit_hash = sha
+                return
+            if self._cur_commit_hash:
+                compared = gh.compare(base=self._cur_commit_hash, head=sha)
+                if compared.get('status') != 'ahead':
+                    return
+                self._num_commits_behind = int(compared['ahead_by'])
+            self._newest_commit_hash = sha
+        except (IndexError, KeyError, TypeError, ValueError, AttributeError):
+            logger.warning('Unable to verify update against official SickShift repository')
 
     def set_newest_text(self):
 
@@ -785,8 +663,10 @@ class SourceUpdateManager(UpdateManager):
         Downloads the latest source tarball from GitHub and installs it over the existing version.
         """
 
-        tar_download_url = 'https://github.com/%s/%s/tarball/%s' \
-                           % (self.github_repo_user, self.github_repo, self.branch)
+        if container_install() or sickshift.EXT_UPDATES or not self.need_update():
+            return False
+        target = self._newest_commit_hash
+        tar_download_url = f'https://codeload.github.com/{OFFICIAL_OWNER}/{OFFICIAL_REPO}/tar.gz/{target}'
 
         try:
             # prepare the update dir
@@ -829,6 +709,13 @@ class SourceUpdateManager(UpdateManager):
                 logger.error(f'Invalid update data, update failed: {update_dir_contents}')
                 return False
             content_dir = os.path.join(sg_update_dir, update_dir_contents[0])
+            with open(os.path.join(content_dir, 'sickshift', 'py_requirement.data'), encoding='utf-8') as req:
+                if tuple(map(int, req.readline().strip().split('.'))) > sys.version_info[:3]:
+                    logger.error('The official update requires a newer Python version')
+                    return False
+            if not os.path.isfile(os.path.join(content_dir, 'sickshift.py')):
+                logger.error('The official SickShift archive is missing its entry point')
+                return False
 
             # walk temp folder and move files to main folder
             logger.log(f'Moving files from {content_dir} to {sickshift.PROG_DIR}')
@@ -855,7 +742,7 @@ class SourceUpdateManager(UpdateManager):
                         os.remove(new_path)
                     os.renames(old_path, new_path)
 
-            sickshift.CUR_COMMIT_HASH = self._newest_commit_hash
+            self._cur_commit_hash = sickshift.CUR_COMMIT_HASH = target
             sickshift.CUR_COMMIT_BRANCH = self.branch
 
         except (BaseException, Exception) as e:
@@ -869,8 +756,7 @@ class SourceUpdateManager(UpdateManager):
         return True
 
     def list_remote_branches(self):
-        gh = github.GitHub(self.github_repo_user, self.github_repo, self.branch)
-        return [x['name'] for x in gh.branches() if x and 'name' in x]
+        return [OFFICIAL_BRANCH]
 
     @staticmethod
     def list_remote_pulls():

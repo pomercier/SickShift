@@ -234,9 +234,9 @@ jobs:
           ## Official Docker Image
 
           \`\`\`sh
+          docker pull ghcr.io/pomercier/sickshift
+          # Optional: pin a specific immutable version:
           docker pull ghcr.io/pomercier/sickshift:${SEMVER}
-          # or track the latest validated stable release:
-          docker pull ghcr.io/pomercier/sickshift:latest
           \`\`\`
 
           - **Source commit:** \`${RELEASE_SHA}\`
@@ -275,5 +275,5 @@ jobs:
             -t "ghcr.io/pomercier/sickshift:${MINOR}" \
             "ghcr.io/pomercier/sickshift@${DIGEST}"
           docker buildx imagetools inspect "ghcr.io/pomercier/sickshift:latest"
-          docker pull "ghcr.io/pomercier/sickshift:latest"
+          docker pull "ghcr.io/pomercier/sickshift"
           echo "Promoted and verified ghcr.io/pomercier/sickshift:latest -> ${DIGEST}"
