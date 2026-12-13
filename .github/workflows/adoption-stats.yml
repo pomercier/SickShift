@@ -1,0 +1,238 @@
+name: SickShift adoption statistics
+
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sickshift-adoption-statistics
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.repository == 'pomercier/SickShift' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Prepare isolated statistics branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          mkdir stats
+          cd stats
+          git init -b adoption-stats
+          git remote add origin https://github.com/pomercier/SickShift.git
+          if git ls-remote --exit-code --heads origin refs/heads/adoption-stats; then
+            git fetch --depth=1 origin refs/heads/adoption-stats
+            git reset --hard FETCH_HEAD
+          else
+            status=$?
+            test "$status" -eq 2
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Collect aggregate statistics and render dashboard
+        working-directory: stats
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATS_TRAFFIC_TOKEN: ${{ secrets.STATS_TRAFFIC_TOKEN || secrets.SICKSHIFT_SYNC_TOKEN }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv, datetime as dt, html, json, os, re
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError
+
+          repo = 'pomercier/SickShift'
+          base = 'https://api.github.com/repos/' + repo
+          today = dt.datetime.now(dt.timezone.utc).date()
+          warnings = []
+          def get(url, token=None):
+              headers = {'User-Agent': 'SickShift-adoption-statistics'}
+              if token:
+                  assert url.startswith(base + '/') or url == base
+                  headers.update({'Authorization': 'Bearer ' + token,
+                                  'Accept': 'application/vnd.github+json',
+                                  'X-GitHub-Api-Version': '2022-11-28'})
+              with urlopen(Request(url, headers=headers), timeout=30) as r:
+                  return r.read().decode()
+          def api(path, token=None):
+              return json.loads(get(base + path, token or os.environ['GH_TOKEN']))
+          def safe(label, fn):
+              try:
+                  return fn()
+              except Exception as exc:
+                  msg = label + ': ' + type(exc).__name__
+                  if isinstance(exc, HTTPError):
+                      msg += ' HTTP ' + str(exc.code)
+                  warnings.append(msg)
+                  print('::warning::' + msg)
+                  return None
+          def read(path):
+              return json.loads(Path(path).read_text()) if Path(path).exists() else {}
+          def save(path, value):
+              Path(path).write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
+
+          def docker():
+              page = get('https://github.com/' + repo + '/pkgs/container/sickshift')
+              # Package overview exposes the exact number in a heading title.
+              # Only accept a heading immediately adjacent to the total label.
+              label = r'Total\s+downloads'
+              heading = r'<h[1-6]\b[^>]*\btitle=["\']([0-9][0-9, ]*)["\'][^>]*>'
+              for pattern in (label + r'(?:(?!<h[1-6]\b).){0,600}' + heading,
+                              heading + r'(?:(?!<h[1-6]\b).){0,400}' + label):
+                  m = re.search(pattern, page, re.I | re.S)
+                  if m:
+                      return int(re.sub(r'[^0-9]', '', m.group(1)))
+              # Plain exact integer in the adjacent heading, never rounded K/M.
+              m = re.search(label + r'(?:(?!<h[1-6]\b).){0,600}<h[1-6]\b[^>]*>\s*([0-9][0-9, ]*)\s*</h[1-6]>', page, re.I | re.S)
+              if m:
+                  return int(re.sub(r'[^0-9]', '', m.group(1)))
+              raise ValueError('GHCR total not found')
+
+          def releases():
+              result = {}
+              for page in range(1, 501):
+                  items = api('/releases?per_page=100&page=' + str(page))
+                  for release in items:
+                      if release['draft']:
+                          continue
+                      assets = []
+                      for p in range(1, 501):
+                          batch = api('/releases/' + str(release['id']) + '/assets?per_page=100&page=' + str(p))
+                          assets.extend(batch)
+                          if len(batch) < 100:
+                              break
+                      else:
+                          raise ValueError('asset pagination limit')
+                      result[release['tag_name']] = {str(a['id']): {'name': a['name'], 'downloads': a['download_count']} for a in assets}
+                  if len(items) < 100:
+                      return result
+              raise ValueError('release pagination limit')
+
+          history = read('history.json')
+          daily = read('traffic.json')
+          date = today.isoformat()
+          entry = history.get(date, {})
+          info = safe('repository', lambda: api(''))
+          if info is not None:
+              entry.update(stars=info['stargazers_count'], forks=info['forks_count'])
+          pulls = safe('GHCR downloads', docker)
+          if pulls is not None:
+              entry['docker_downloads'] = pulls
+          assets = safe('release downloads', releases)
+          if assets is not None:
+              entry['release_downloads'] = sum(a['downloads'] for rel in assets.values() for a in rel.values())
+              save('release-assets.json', assets)
+
+          for kind, key in [('clones', 'clones'), ('views', 'views')]:
+              token = os.environ.get('STATS_TRAFFIC_TOKEN') or os.environ['GH_TOKEN']
+              data = safe(kind, lambda: api('/traffic/' + kind + '?per=day', token))
+              if data is not None:
+                  entry[kind + '_14d'] = data['count']
+                  entry[kind + '_unique_14d'] = data['uniques']
+                  for row in data[key]:
+                      d = row['timestamp'][:10]
+                      daily.setdefault(d, {}).update({kind: row['count'], kind + '_unique': row['uniques']})
+                  # Successful API responses omit zero-activity dates; fill
+                  # only the returned 14-day window, never invent older data.
+                  for offset in range(14):
+                      d = (today - dt.timedelta(days=offset)).isoformat()
+                      if d not in {r['timestamp'][:10] for r in data[key]}:
+                          daily.setdefault(d, {}).update({kind: 0, kind + '_unique': 0})
+          entry['warnings'] = warnings
+          history[date] = entry
+          save('history.json', history)
+          save('traffic.json', daily)
+          fields = ['date', 'docker_downloads', 'release_downloads', 'stars', 'forks', 'clones_14d', 'clones_unique_14d', 'views_14d', 'views_unique_14d']
+          with open('history.csv', 'w', newline='') as f:
+              w = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
+              w.writeheader()
+              for d, values in sorted(history.items()):
+                  w.writerow(dict(values, date=d))
+          with open('traffic.csv', 'w', newline='') as f:
+              w = csv.DictWriter(f, fieldnames=['date','clones','clones_unique','views','views_unique'])
+              w.writeheader()
+              for d, values in sorted(daily.items()):
+                  w.writerow(dict(values, date=d))
+
+          def latest(key):
+              return next(((d, v[key]) for d, v in sorted(history.items(), reverse=True) if key in v), (None, None))
+          def fmt(n):
+              return 'N/A' if n is None else f'{n:,}'
+          def change(key, days):
+              d, n = latest(key)
+              if d != date:
+                  return 'N/A'
+              old = (today - dt.timedelta(days=days)).isoformat()
+              v = history.get(old, {}).get(key)
+              if v is None:
+                  return 'N/A'
+              if n < v:
+                  return 'counter decreased'
+              return '+' + fmt(n-v)
+          def traffic_sum(key, days):
+              dates = [(today - dt.timedelta(days=i)).isoformat() for i in range(1, days+1)]
+              vals = [daily.get(d, {}).get(key) for d in dates]
+              return fmt(sum(vals)) if all(v is not None for v in vals) else 'N/A'
+          metrics = [('Docker downloads', 'docker_downloads'), ('Release asset downloads','release_downloads'),
+                     ('Stars','stars'), ('Forks','forks'), ('Clones (14 days)','clones_14d'),
+                     ('Unique cloners (14 days)','clones_unique_14d'), ('Views (14 days)','views_14d'),
+                     ('Unique visitors (14 days)','views_unique_14d')]
+          lines = ['# SickShift adoption statistics', '', 'Updated (UTC): ' + date, '',
+                   '[Repository](https://github.com/' + repo + ') · [Workflow](https://github.com/' + repo + '/actions/workflows/adoption-stats.yml)',
+                   '', '| Metric | Latest | Observed UTC |', '|---|---:|---|']
+          for label, key in metrics:
+              d, n = latest(key)
+              lines.append(f'| {label} | {fmt(n)} | {d or "N/A"} |')
+          lines += ['', '## Growth (complete periods only)', '', '| Metric | 7 days | 30 days | 90 days | 365 days |', '|---|---:|---:|---:|---:|']
+          for label, key in metrics[:4]:
+              lines.append('| ' + label + ' | ' + ' | '.join(change(key, p) for p in (7,30,90,365)) + ' |')
+          for label, key in [('Clones','clones'), ('Views','views'), ('Daily unique cloner sum*','clones_unique'), ('Daily unique visitor sum*','views_unique')]:
+              lines.append('| ' + label + ' | ' + ' | '.join(traffic_sum(key, p) for p in (7,30,90,365)) + ' |')
+          lines += ['', '* Daily unique sums are not deduplicated across dates. Today is excluded from traffic period sums.',
+                    '', '## Trends', '']
+          for label, key in metrics[:2]:
+              points = [(d,v[key]) for d,v in sorted(history.items()) if key in v]
+              if points:
+                  width, height = 760, 200
+                  first = dt.date.fromisoformat(points[0][0])
+                  span = max(1, (dt.date.fromisoformat(points[-1][0])-first).days)
+                  top = max(1, max(v for d,v in points))
+                  coords = [(40+680*(dt.date.fromisoformat(d)-first).days/span, 160-120*v/top) for d,v in points]
+                  poly = ' '.join(f'{x:.1f},{y:.1f}' for x,y in coords)
+                  dots = ''.join(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.5" fill="#2563eb"/>' for x,y in coords)
+                  svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><rect width="760" height="200" fill="#fff"/><g font-family="sans-serif" fill="#172554"><text x="20" y="22" font-size="15">{label}</text><text x="40" y="36" font-size="11">{top}</text><text x="40" y="182" font-size="11">{points[0][0]}</text><text x="720" y="182" font-size="11" text-anchor="end">{points[-1][0]}</text><path d="M40 40 V160 H720" stroke="#94a3b8" fill="none"/><polyline points="{poly}" stroke="#2563eb" stroke-width="2" fill="none"/>{dots}</g></svg>'
+                  Path(key+'.svg').write_text(svg)
+                  lines.append(f'![{label}]({key}.svg)')
+              _, n = latest(key)
+              value = fmt(n)
+              Path(key+'-badge.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="250" height="24"><rect width="250" height="24" rx="4" fill="#334155"/><rect x="165" width="85" height="24" rx="4" fill="#2563eb"/><g fill="white" font-family="sans-serif" font-size="12" text-anchor="middle"><text x="82" y="16">{label}</text><text x="207" y="16">{value}</text></g></svg>')
+          lines += ['', '## Data', '', '[Daily snapshots CSV](history.csv) · [Traffic CSV](traffic.csv) · [Per-release assets JSON](release-assets.json)',
+                    '', 'Counts are aggregate GitHub counters, not active installations or people. Generated ZIP/TAR source archives are not counted by the release API. Automated downloads and CI may be included. Deleting releases or packages may reduce totals. GHCR is read from the public HTML page, not a supported download-count API. Missing values are not treated as zero, except omitted days within a successful traffic window.',
+                    '', '## Collection status', '']
+          lines += ['- ' + x for x in warnings] if warnings else ['All sources collected successfully.']
+          Path('README.md').write_text('\n'.join(lines) + '\n')
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary:
+              with open(summary, 'a') as f:
+                  f.write('\n'.join(lines[:16]) + '\n\n' + '\n'.join(lines[-len(warnings)-2:]) + '\n')
+          PY
+
+      - name: Persist history without touching main
+        working-directory: stats
+        run: |
+          set -euo pipefail
+          git add --all
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: record daily adoption statistics [skip ci]"
+            git push origin HEAD:refs/heads/adoption-stats
+          fi
