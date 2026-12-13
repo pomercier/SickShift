@@ -229,6 +229,8 @@ jobs:
 
       - name: Persist history without touching main
         working-directory: stats
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git add --all
