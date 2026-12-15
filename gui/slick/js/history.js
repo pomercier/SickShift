@@ -4,6 +4,8 @@
 /** @namespace $.SickShift.history.useSubtitles */
 /** @namespace $.SickShift.history.layoutName */
 /*
+var sgRoot = $.SickShift.Root;
+
  2017 Jason Mulligan <jason.mulligan@avoidwork.com>
  @version 3.5.11
 */
@@ -60,6 +62,7 @@ $(document).ready(function() {
 
 		var disable = {sorter: !1}, qualSort = {sorter: 'quality'};
 		jQuery.extend(headers, $.SickShift.history.useSubtitles ? {4: disable, 5: qualSort} : {3: disable, 4: qualSort});
+		jQuery.extend(headers, {1: {sorter: 'text'}});
 
 	} else if (-1 !== layoutName.indexOf('watched')) {
 
@@ -130,12 +133,12 @@ $(document).ready(function() {
 	});
 
 	$('#limit').change(function(){
-		window.location.href = $.SickShift.Root + '/history/?limit=' + $(this).val()
+		window.location.href = sgRoot + '/history/?limit=' + $(this).val()
 	});
 
 	$('#show-watched-help').click(function () {
 		$('#watched-help').fadeToggle('fast', 'linear');
-		$.get($.SickShift.Root + '/history/toggle-help');
+		$.get(sgRoot + '/history/toggle-help');
 	});
 
 	var addQTip = (function(){
@@ -212,7 +215,7 @@ $(document).ready(function() {
 		var that = $(clicked), el$=$(that.parent());
 		that.attr('disabled', !0);
 		$.ajax({
-			url: $.SickShift.Root + '/history/check-site/?site_name=' + el$.attr('data-check'),
+			url: sgRoot + '/history/check-site/?site_name=' + el$.attr('data-check'),
 			type: 'GET',
 			dataType: 'json',
 			complete: function (data) {
@@ -249,7 +252,7 @@ $(document).ready(function() {
 		$(this).addClass('disabled');
 		var match = $(this).attr('id').match(/^(.+)-btn-retry$/);
 		$.ajax({
-			url: $.SickShift.Root + '/manage/search-tasks/retry-provider?provider=' + match[1],
+			url: sgRoot + '/manage/search-tasks/retry-provider?provider=' + match[1],
 			type: 'GET',
 			complete: function () {
 				$.hardReload();
@@ -261,7 +264,7 @@ $(document).ready(function() {
 		$(this).addClass('disabled');
 		var domain = $(this).data('domain');
 		$.ajax({
-			url: $.SickShift.Root + '/history/retry_domain?domain=' + domain,
+			url: sgRoot + '/history/retry_domain?domain=' + domain,
 			type: 'GET',
 			complete: function () {
 				$.hardReload();

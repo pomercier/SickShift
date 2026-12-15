@@ -228,7 +228,9 @@ class SickShift(object):
         for o, a in opts:
             # Prints help message
             if o in ('-h', '--help'):
-                sys.exit(self.help_message())
+                # help asked for is not a failed start, so the exit code is 0
+                print(self.help_message())
+                sys.exit()
 
             # For now, we'll just silence the logging
             if o in ('-q', '--quiet'):
@@ -439,7 +441,9 @@ class SickShift(object):
             ('cache.db', sickshift.cache_db.MIN_DB_VERSION, sickshift.cache_db.MAX_DB_VERSION,
              sickshift.cache_db.TEST_BASE_VERSION, 'CacheDb'),
             ('sickshift.db', sickshift.mainDB.MIN_DB_VERSION, sickshift.mainDB.MAX_DB_VERSION,
-             sickshift.mainDB.TEST_BASE_VERSION, 'MainDb')
+             sickshift.mainDB.TEST_BASE_VERSION, 'MainDb'),
+            ('snatch.db', sickshift.snatch_db.MIN_DB_VERSION, sickshift.snatch_db.MAX_DB_VERSION,
+             sickshift.snatch_db.TEST_BASE_VERSION, 'SnatchDb')
         ]:
             with db.DBConnection(d) as sg_db:
                 cur_db_version = sg_db.check_db_version()
@@ -567,6 +571,10 @@ class SickShift(object):
 #        startup_background_tasks = threading.Thread(
 #            name='XEMUPDATER', target=sickshift.scene_exceptions.ReleaseMap().fetch_xem_ids)
 #        startup_background_tasks.start()
+
+        # rank, in the background, each release of the snatch cache kept before the repack and proper level were
+        # stored with it
+        threading.Thread(name='SNATCH-CACHE-RANKING', target=sickshift.tvcache.fill_ranking, daemon=True).start()
 
         sickshift.classes.loading_msg.message = 'Checking history'
         # check history snatched_proper update
@@ -866,7 +874,10 @@ if '__main__' == __name__:
             if e.errno != errno.EINTR:
                 raise
     except SystemExit as e:
-        print(f'{ex(e)}')
+        if not isinstance(e.code, (int, type(None))):
+            print(f'{ex(e)}')
+        # a message or a code other than 0 is a failed start, so a service manager, e.g. systemd or docker, sees it fail
+        sys.exit(e.code if isinstance(e.code, (int, type(None))) else 1)
     except (BaseException, Exception) as e:
         import traceback
         print(traceback.format_exc())

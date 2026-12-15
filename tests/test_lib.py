@@ -36,7 +36,7 @@ sys.path.insert(1, abspath(join(dirname(__file__), '..', 'lib')))
 import sickshift
 from sickshift import db, providers, tvcache
 from sickshift.common import Quality, VideoCodec
-from sickshift.databases import cache_db, failed_db, mainDB
+from sickshift.databases import cache_db, failed_db, mainDB, snatch_db
 from sg_helpers import try_int
 from sickshift.providers.newznab import NewznabConstants
 
@@ -52,6 +52,7 @@ os.makedirs(TESTDIR, exist_ok=True)
 TESTDBNAME = 'sickshift.db'
 TESTCACHEDBNAME = 'cache.db'
 TESTFAILEDDBNAME = 'failed.db'
+TESTSNATCHDBNAME = 'snatch.db'
 
 SHOWNAME = 'show name'
 SEASON = 4
@@ -213,6 +214,15 @@ sickshift.tvcache.CacheDBConnection = TestCacheDBConnection
 # =================
 # test functions
 # =================
+def add_cache_row(sg_db, **row):
+    """ a row of the release cache as tvcache writes it, the whole link kept in the row """
+    url = row.pop('url')
+    row.update(id=tvcache.release_id(url), link_id=0, link=url,
+               provider=tvcache.ReleaseProviders.get_id(sg_db, row['provider']))
+    sg_db.action('INSERT INTO release_cache (%s) VALUES (%s)' % (', '.join(row), ','.join(['?'] * len(row))),
+                 list(row.values()))
+
+
 def setup_test_db():
     """upgrades the db to the latest version
     """
@@ -230,6 +240,11 @@ def setup_test_db():
     with db.DBConnection('failed.db') as sg_db:
         # and for faileddb too
         db.upgrade_database(sg_db, failed_db.InitialSchema)
+
+    with db.DBConnection('snatch.db') as sg_db:
+        db.upgrade_database(sg_db, snatch_db.InitialSchema)
+    # each test has a new snatch.db
+    tvcache.ReleaseProviders.reset()
 
 
 def teardown_test_db():
@@ -269,6 +284,11 @@ def teardown_test_db():
         except (BaseException, Exception):
             pass
     for filename in glob.glob(f'{os.path.join(TESTDIR, TESTFAILEDDBNAME)}*'):
+        try:
+            os.remove(filename)
+        except (BaseException, Exception):
+            pass
+    for filename in glob.glob(f'{os.path.join(TESTDIR, TESTSNATCHDBNAME)}*'):
         try:
             os.remove(filename)
         except (BaseException, Exception):

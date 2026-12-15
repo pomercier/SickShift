@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with SickShift.  If not, see <http://www.gnu.org/licenses/>.
 
+import io
 import os
 import platform
 import re
@@ -69,6 +70,20 @@ def log_output(output):
     :return: the output lines joined by logger.JOINED_LINES
     """
     return logger.JOINED_LINES.join(_l.rstrip() for _l in (output or '').splitlines() if _l.strip())
+
+
+def remote_web_url(remote_url):
+    # type: (Optional[AnyStr]) -> AnyStr
+    """
+    :param remote_url: url of a git remote, e.g. git@gitlab.com:SickGear/SickGear.git
+    :return: web page of the repo, a GitLab page ends with /- for the commit and compare pages that follow
+    """
+    found = re.search(r'^(?:\w+://)?(?:[^@/]+@)?([\w.-]+\.\w+)(?::\d+)?[:/](\S+?)(?:\.git)?/?$',
+                      (remote_url or '').strip())
+    if not found:
+        return f"https://github.com/{OFFICIAL_OWNER}/{OFFICIAL_REPO}"
+    # shortcut: /- for gitlab hosts only, other self hosted sites take their GitHub style path
+    return f'https://{found.group(1)}/{found.group(2)}' + ('', '/-')['gitlab' in found.group(1)]
 
 
 class PackagesUpdater(Job):
@@ -235,7 +250,9 @@ class SoftwareUpdater(Job):
             self._log_cannot_update()
             return False
 
-        logger.log(f'Checking for "{self.install_type}" software update{("", " (from menu)")[force]}')
+        # a check from the menu is at Info, a scheduled check has its result line
+        (logger.debug, logger.log)[bool(force)](
+            f'Checking for "{self.install_type}" software update{("", " (from menu)")[force]}')
         if not self.updater.need_update():
             sickshift.NEWEST_VERSION_STRING = None
             msg = f'No "{self.install_type}" software update needed'
@@ -282,6 +299,9 @@ class SoftwareUpdater(Job):
     def list_remote_branches(self):
         return self.updater.list_remote_branches()
 
+    def move_to_git_remote(self, branch):
+        return 'git' == self.install_type and self.updater.move_to_git_remote(branch)
+
     def list_remote_pulls(self):
         return self.updater.list_remote_pulls()
 
@@ -301,6 +321,17 @@ class UpdateManager(object):
     @staticmethod
     def get_update_url():
         return f'{sickshift.WEB_ROOT}/home/update/?pid={sickshift.PID}'
+
+    @staticmethod
+    def hand_over_snatch_cache():
+        # the files are now of the version to run next; when it has no snatch.db, its provider_cache gets the kept
+        # releases while this code still runs, and snatch.db keeps them for a return
+        if not os.path.isfile(os.path.join(sickshift.PROG_DIR, 'sickshift', 'databases', 'snatch_db.py')):
+            try:
+                from .tvcache import export_provider_cache
+                export_provider_cache()
+            except (BaseException, Exception) as e:
+                logger.error(f'Could not copy the snatch cache for the next version: {ex(e)}')
 
 
 class GitUpdateManager(UpdateManager):
@@ -469,6 +500,75 @@ class GitUpdateManager(UpdateManager):
 
         return ''
 
+    def _upstream_remote(self):
+        """
+        :return: the remote of the upstream branch of the checked out branch, when it is not the git remote setting
+        """
+        output, _, exit_status = self._run_git(
+            ['config', '--get', f'branch.{self._find_installed_branch()}.remote'], fail_ok=True)
+        remote = 0 == exit_status and (output or '').strip()
+        if remote and remote not in ('.', sickshift.GIT_REMOTE):
+            return remote
+
+    def _stash_local_edits(self, why):
+        # type: (AnyStr) -> bool
+        """
+        local edits of tracked files go on the git stash, before a change of the code would throw them away
+
+        :param why: the change, for the stash message and the log
+        :return: True when there is no local edit, or the edits are on the stash
+        """
+        # a merge an earlier update left part done has no edit of its own, it is ended, the edits before it stay
+        _, _, exit_status = self._run_git(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], fail_ok=True)
+        if 0 == exit_status:
+            self._run_git(['merge', '--abort'], fail_ok=True)
+        edits, _, exit_status = self._run_git(['status', '--porcelain', '--untracked-files=no'], fail_ok=True)
+        if 0 != exit_status:
+            return False
+        if not (edits or '').strip():
+            return True
+        # a stash needs a name, an install may have none set
+        _, _, exit_status = self._run_git(['-c', 'user.name=SickGear', '-c', 'user.email=sickgear@localhost',
+                                           'stash', 'push', '-m', f'SickGear local edits before {why}'])
+        if 0 == exit_status:
+            logger.log(f'Local edits are saved on the git stash before {why}, "git stash list" shows them')
+            return True
+        logger.error(f'Local edits could not be saved on the git stash, no {why}')
+        return False
+
+    def _from_earlier_remote(self):
+        # type: (...) -> bool
+        """
+        a feature, hotfix or release branch rebuilt by a force push, as a fold, a reword or a reorder of its commits:
+        each local commit, other than a merge an earlier update made, was in the remote branch at a tip it had before
+
+        :return: True when the local branch has no commit of its own, so a reset to the remote branch loses nothing
+        """
+        # the tips the remote branch had, before and after each fetch, from the log file of its local copy, as the
+        # tip at a clone is only in the first fetch line; newest first, few enough for a command line
+        ref, _, exit_status = self._run_git(['rev-parse', '--symbolic-full-name', '@{upstream}'], fail_ok=True)
+        if 0 != exit_status or not ref:
+            return False
+        path, _, exit_status = self._run_git(['rev-parse', '--git-path', f'logs/{ref.strip()}'], fail_ok=True)
+        if 0 != exit_status or not path:
+            return False
+        path = path.strip()
+        if not os.path.isabs(path):
+            path = os.path.join(sickshift.PROG_DIR, path)
+        try:
+            with io.open(path, encoding='utf-8', errors='replace') as fh:
+                lines = fh.read().splitlines()
+        except (BaseException, Exception):
+            return False
+        earlier = list(dict.fromkeys(
+            cur_hash for cur_line in reversed(lines) for cur_hash in cur_line.split()[:2]
+            if re.match('^[0-9a-f]{40,64}$', cur_hash) and set(cur_hash) != {'0'}))[:200]
+        if not earlier:
+            return False
+        own, _, exit_status = self._run_git(['rev-list', '--no-merges', 'HEAD', '--not', '@{upstream}'] + earlier,
+                                            fail_ok=True)
+        return 0 == exit_status and not (own or '').strip()
+
     def _check_github_for_update(self):
         """Compare HEAD exclusively with the official SickShift main branch."""
         self._num_commits_behind = self._num_commits_ahead = 0
@@ -496,7 +596,7 @@ class GitUpdateManager(UpdateManager):
     def set_newest_text(self):
         # if we're up-to-date then don't set this
         newest_text = None
-        url = f'https://github.com/{self.github_repo_user}/{self.github_repo}'
+        url = f"https://github.com/{OFFICIAL_OWNER}/{OFFICIAL_REPO}"
 
         if self._num_commits_ahead:
             newest_text = f'Local branch is ahead of {self.branch}. Automatic update not possible.'
@@ -761,6 +861,8 @@ class SourceUpdateManager(UpdateManager):
             logger.error(f'Error while trying to update: {ex(e)}')
             logger.debug(f'Traceback: {traceback.format_exc()}')
             return False
+
+        self.hand_over_snatch_cache()
 
         # Notify update successful
         notifiers.notify_git_update(sickshift.NEWEST_VERSION_STRING)

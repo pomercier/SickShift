@@ -78,7 +78,15 @@ $(document).ready(function () {
 	const nav$ = $('nav'), menu$ = $('#SubMenu'), sure = 'Are you sure you want to ';
 
 	bindConfirm(nav$.find('a.logout'), 'Logout', sure + 'logout SickShift ?');
-	bindConfirm(nav$.find('a.restart'), 'Restart', sure + 'restart SickShift ?');
+	// a restart keeps the page in view under an overlay, it loads again once SickShift is up
+	nav$.find('a.restart').on('click', function(e){
+		e.preventDefault();
+		const href = $(this).attr('href');
+		confirmDialog({
+			title: 'Restart', text: sure + 'restart SickShift ?', dialogClass: 'modal-dialog green',
+			confirm: function(){restartOverlay(href)}
+		});
+	});
 	bindConfirm(nav$.find('a.shutdown'), 'Shutdown', sure + 'shutdown SickShift ?');
 
 	bindConfirm(menu$.find('a[href*="/clear-history"]'), 'Clear History', sure + 'clear all download history ?', undefined, true);
