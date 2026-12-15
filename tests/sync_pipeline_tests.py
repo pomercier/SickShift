@@ -154,6 +154,23 @@ class SyncPipelineFaultInjectionTests(unittest.TestCase):
             self.assertIn("VERSION = 251", (fork / "sickshift/app.py").read_text(encoding="utf-8"))
             self.assertIn("import sickshift, os", (fork / "sickshift/app.py").read_text(encoding="utf-8"))
 
+    def test_clean_upstream_merge_preserves_official_update_routes(self):
+        incoming = (
+            "def remote_web_url(remote_url):\n"
+            "    return 'https://github.com/SickGear/SickGear'\n"
+            "def set_newest_text(self):\n"
+            "    url = remote_web_url(self._run_git(['remote', 'get-url', f'{sickgear.GIT_REMOTE}'], fail_ok=True)[0])\n"
+        )
+        normalized = normalize_code_identifiers(incoming, "sickshift/version_checker.py")
+        self.assertNotIn("github.com/SickGear/", normalized)
+        self.assertNotIn("self._run_git", normalized)
+        self.assertEqual(2, normalized.count('f"https://github.com/{OFFICIAL_OWNER}/{OFFICIAL_REPO}"'))
+        self.assertEqual(normalized, normalize_code_identifiers(normalized, "sickshift/version_checker.py"))
+        compile(normalized, "<official-update-routes>", "exec")
+        # Other modules may legitimately reference upstream.
+        self.assertIn("https://github.com/SickGear/SickGear",
+                      normalize_code_identifiers(incoming, "sickshift/other.py"))
+
     def test_db_migration_and_encoding_conflict_is_combined_only_for_reviewed_hunk(self):
         ours = (
             "_migrated_db_dirs = set()\n"
