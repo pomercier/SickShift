@@ -106,6 +106,18 @@ def normalize_code_identifiers(text: str, rel_path: str) -> str:
         tmp = tmp.replace(f"__SICKSHIFT_URL_TOKEN_{idx}__", url)
     if has_alias:
         tmp = tmp.replace(alias_token, r"\$.SickGear = \$.SickShift;")
+    # The updater is intentionally pinned to SickShift. Upstream's generic
+    # remote URL discovery is valid in SickGear but violates this fork's
+    # verified-official-update contract, even when it merges without conflict.
+    if rel_path == "sickshift/version_checker.py":
+        tmp = tmp.replace(
+            "url = remote_web_url(self._run_git(['remote', 'get-url', f'{sickshift.GIT_REMOTE}'], fail_ok=True)[0])",
+            'url = f"https://github.com/{OFFICIAL_OWNER}/{OFFICIAL_REPO}"',
+        )
+        tmp = tmp.replace(
+            "return 'https://github.com/SickGear/SickGear'",
+            'return f"https://github.com/{OFFICIAL_OWNER}/{OFFICIAL_REPO}"',
+        )
     return tmp
 
 
