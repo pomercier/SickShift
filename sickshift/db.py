@@ -846,6 +846,7 @@ def migration_code(sg_db):
         20015: sickshift.mainDB.ChangeTmdbID,
         20016: sickshift.mainDB.AddHistoryDownloadIdentity,
         20017: sickshift.mainDB.AddEpisodeVideoCodec,
+        20018: sickshift.mainDB.AddShowPrevName,
         # 20002: sickshift.mainDB.AddCoolSickShiftFeature3,
     }
 
