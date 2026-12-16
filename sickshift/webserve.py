@@ -217,6 +217,15 @@ class PageTemplate(Template):
         self.sg_handle_reverse_proxy = sickshift.HANDLE_REVERSE_PROXY
         self.sg_theme_name = sickshift.THEME_NAME
         self.sg_pid = str(sickshift.PID)
+        # SickShift custom templates still use these legacy names.
+        self.sbHost = self.sg_host
+        self.sbHttpPort = self.sg_http_port
+        self.sbHttpsPort = self.sg_https_port
+        self.sbRoot = self.sg_root
+        self.sbHttpsEnabled = self.sg_https_enabled
+        self.sbHandleReverseProxy = self.sg_handle_reverse_proxy
+        self.sbThemeName = self.sg_theme_name
+        self.sbPID = self.sg_pid
         # seconds since the request came in, read by the page foot to show how long the page took to make
         self.sg_request_time = web_handler.request.request_time
         # the settings a page script reads, as json in a <script type="application/json"> that runs nothing; each <
