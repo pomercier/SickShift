@@ -14,3 +14,11 @@ var top_image_html;
 		document.head.appendChild(el);
 	};
 })();
+
+
+// SICKSHIFT_LEGACY_COMPAT
+window.sbRoot = $.SickShift.Root;
+window.sgRoot = $.SickShift.Root;
+window.anonURL = $.SickShift.anonURL;
+window.themeSpinner = $.SickShift.themeSpinner;
+$.SickGear = $.SickShift;

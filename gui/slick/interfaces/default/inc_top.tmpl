@@ -86,14 +86,8 @@
 #if $getVar('inc_ofi', None)
 	<script src="$sbRoot/js/ofi/ofi.min.js?v=$sbPID"></script>
 #end if
-	<script charset="utf-8">
-	<!--
-		var sbRoot = '$sbRoot', anonURL = '$sg_str('ANON_REDIRECT')', themeSpinner = '#echo ('', '-dark')['dark' == $sg_str('THEME_NAME', 'dark')]#',
-			top_image_html = '<img src="$sbRoot/images/top.gif" width="31" height="11" alt="Jump to top">';
-		\$.SickShift = {Root: '${sbRoot}', PID: '${sbPID}', anonURL: '$sg_str('ANON_REDIRECT')'};
-		\$.SickGear = \$.SickShift;
-	//-->
-	</script>
+	<meta name="sg-vars" data-root="$sg_root" data-pid="$sg_pid" data-anon="$sg_str('ANON_REDIRECT')" data-spinner="#echo ('', '-dark')[($sg_str('THEME_NAME', 'dark') or '').startswith('dark')]#">
+<script src="$sg_root/js/sg_vars.js?v=$sg_pid"></script>
 	<script src="$sbRoot/js/inc_top.js?v=$sbPID"></script>
 	<script src="$sbRoot/js/lib/jquery.scrolltopcontrol-1.1.js"></script>
 	<script src="$sbRoot/js/browser.js"></script>
