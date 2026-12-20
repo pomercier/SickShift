@@ -64,5 +64,16 @@
     "views_14d": 13,
     "views_unique_14d": 11,
     "warnings": []
+  },
+  "2026-12-20": {
+    "clones_14d": 567,
+    "clones_unique_14d": 93,
+    "docker_downloads": 621,
+    "forks": 0,
+    "release_downloads": 0,
+    "stars": 0,
+    "views_14d": 14,
+    "views_unique_14d": 11,
+    "warnings": []
   }
 }
