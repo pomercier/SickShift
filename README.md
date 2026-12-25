@@ -1,19 +1,19 @@
 # SickShift adoption statistics
 
-Updated (UTC): 2026-12-24
+Updated (UTC): 2026-12-25
 
 [Repository](https://github.com/pomercier/SickShift) · [Workflow](https://github.com/pomercier/SickShift/actions/workflows/adoption-stats.yml)
 
 | Metric | Latest | Observed UTC |
 |---|---:|---|
-| Docker downloads | 635 | 2026-12-24 |
-| Release asset downloads | 0 | 2026-12-24 |
-| Stars | 0 | 2026-12-24 |
-| Forks | 0 | 2026-12-24 |
-| Clones (14 days) | 625 | 2026-12-24 |
-| Unique cloners (14 days) | 113 | 2026-12-24 |
-| Views (14 days) | 13 | 2026-12-24 |
-| Unique visitors (14 days) | 10 | 2026-12-24 |
+| Docker downloads | 635 | 2026-12-25 |
+| Release asset downloads | 0 | 2026-12-25 |
+| Stars | 1 | 2026-12-25 |
+| Forks | 0 | 2026-12-25 |
+| Clones (14 days) | 573 | 2026-12-25 |
+| Unique cloners (14 days) | 104 | 2026-12-25 |
+| Views (14 days) | 12 | 2026-12-25 |
+| Unique visitors (14 days) | 10 | 2026-12-25 |
 
 ## Growth (complete periods only)
 
@@ -21,12 +21,12 @@ Updated (UTC): 2026-12-24
 |---|---:|---:|---:|---:|
 | Docker downloads | +42 | N/A | N/A | N/A |
 | Release asset downloads | +0 | N/A | N/A | N/A |
-| Stars | +0 | N/A | N/A | N/A |
+| Stars | +1 | N/A | N/A | N/A |
 | Forks | +0 | N/A | N/A | N/A |
-| Clones | 236 | N/A | N/A | N/A |
-| Views | 3 | N/A | N/A | N/A |
-| Daily unique cloner sum* | 59 | N/A | N/A | N/A |
-| Daily unique visitor sum* | 3 | N/A | N/A | N/A |
+| Clones | 189 | N/A | N/A | N/A |
+| Views | 2 | N/A | N/A | N/A |
+| Daily unique cloner sum* | 50 | N/A | N/A | N/A |
+| Daily unique visitor sum* | 2 | N/A | N/A | N/A |
 
 * Daily unique sums are not deduplicated across dates. Today is excluded from traffic period sums.
 
