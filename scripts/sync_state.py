@@ -132,6 +132,7 @@ CRITICAL_PROTECTED_PATHS: tuple[str, ...] = (
     ".github/workflows/sync-watchdog.yml",
     ".github/workflows/sickshift-ci.yml",
     ".github/workflows/bootstrap-platforms.yml",
+    ".github/workflows/rerun-macos.yml",
     ".github/workflows/publish-release.yml",
     ".github/workflows/docker-publish.yml",
     "scripts/auto_sync_sickgear.py",

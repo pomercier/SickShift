@@ -123,6 +123,12 @@ esac
         self.assertIn("/approve", text)
         self.assertIn("sync-watchdog.yml", text)
 
+    def test_rerun_macos_targets_sickshift_bootstrap_workflow(self):
+        rerun = (ROOT / ".github/workflows/rerun-macos.yml").read_text(encoding="utf-8")
+        self.assertIn("Cross-platform Python bootstrap", rerun)
+        self.assertNotIn("Python Unit Tests", rerun)
+        self.assertIn("gh run rerun", rerun)
+
 
 if __name__ == "__main__":
     unittest.main()
